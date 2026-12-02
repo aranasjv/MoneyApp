@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<data-extraction-rules>
+    <cloud-backup>
+        <!-- Exclude private receipt photos and encrypted API key storage from cloud backup -->
+        <exclude domain="file" path="receipt_photos/" />
+        <exclude domain="sharedpref" path="moneytracker_secure_keys.xml" />
+        <exclude domain="sharedpref" path="moneytracker_prefs.xml" />
+        <exclude domain="file" path="datastore/moneytracker_secure_prefs.preferences_pb" />
+    </cloud-backup>
+    <device-transfer>
+        <!-- Never transfer device-bound Keystore-encrypted secrets or private receipt photos -->
+        <exclude domain="file" path="receipt_photos/" />
+        <exclude domain="sharedpref" path="moneytracker_secure_keys.xml" />
+    </device-transfer>
+</data-extraction-rules>

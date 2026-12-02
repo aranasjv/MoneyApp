@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<full-backup-content>
+    <!-- Exclude private receipt photos and encrypted API key stores from Auto Backup -->
+    <exclude domain="file" path="receipt_photos/" />
+    <exclude domain="sharedpref" path="moneytracker_secure_keys.xml" />
+    <exclude domain="sharedpref" path="moneytracker_prefs.xml" />
+    <exclude domain="file" path="datastore/moneytracker_secure_prefs.preferences_pb" />
+</full-backup-content>

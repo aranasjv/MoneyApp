@@ -1,0 +1,53 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+
+    <!-- Subtle track ring -->
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M54,23 A31,31 0 1,1 53.99,23 Z"
+        android:strokeColor="#269DF7D4"
+        android:strokeWidth="5" />
+
+    <!-- Open emerald/mint Safe-to-Spend progress arc (~275 deg sweep) -->
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M54,23 A31,31 0 1,1 23.8,60.8"
+        android:strokeColor="#FF9DF7D4"
+        android:strokeLineCap="round"
+        android:strokeWidth="5" />
+
+    <!-- Sleek wallet fold container -->
+    <path
+        android:fillColor="#FF006C51"
+        android:pathData="M35,41 C35,38.8 36.8,37 39,37 L69,37 C71.2,37 73,38.8 73,41 L73,67 C73,69.2 71.2,71 69,71 L39,71 C36.8,71 35,69.2 35,67 Z"
+        android:strokeColor="#FF34D399"
+        android:strokeWidth="1.6" />
+
+    <!-- Wallet clasp fold tab -->
+    <path
+        android:fillColor="#FF9DF7D4"
+        android:pathData="M61,50 L73,50 L73,58 L61,58 C59.3,58 58,56.7 58,55 L58,53 C58,51.3 59.3,50 61,50 Z" />
+    <path
+        android:fillColor="#FF042919"
+        android:pathData="M62.5,54 m-1.6,0 a1.6,1.6 0 1,0 3.2,0 a1.6,1.6 0 1,0 -3.2,0" />
+
+    <!-- Peso (₱) monogram -->
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M45,64 L45,45 L51.5,45 C54.8,45 57,47 57,50 C57,53 54.8,55 51.5,55 L45,55"
+        android:strokeColor="#FFFFFFFF"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:strokeWidth="3.2" />
+    <!-- Double horizontal Peso bars -->
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M41.5,48.5 L58.5,48.5 M41.5,52 L58.5,52"
+        android:strokeColor="#FFFFFFFF"
+        android:strokeLineCap="round"
+        android:strokeWidth="2.1" />
+</vector>
