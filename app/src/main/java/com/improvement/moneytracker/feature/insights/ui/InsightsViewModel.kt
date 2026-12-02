@@ -7,6 +7,7 @@ import com.improvement.moneytracker.core.designsystem.NetWorthChartPoint
 import com.improvement.moneytracker.core.datastore.MoneySettingsSnapshot
 import com.improvement.moneytracker.core.model.InsightsRange
 import com.improvement.moneytracker.core.model.InsightsSegment
+import com.improvement.moneytracker.core.model.NetWorthSnapshotModel
 import com.improvement.moneytracker.data.repository.BudgetBillRepository
 import com.improvement.moneytracker.data.repository.InsightsRepository
 import com.improvement.moneytracker.data.repository.SettingsRepository
@@ -34,8 +35,11 @@ import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
 import java.time.LocalDate
 import java.time.YearMonth
+import java.time.format.DateTimeFormatter
+import java.util.Locale
 import javax.inject.Inject
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -54,12 +58,16 @@ class InsightsViewModel @Inject constructor(
             selectedDateEpochDay = CalendarUtils.todayEpochDay()
         )
     )
-    private val _coachRefreshTrigger = MutableStateFlow(0)
+    private val _aiCoachInsight = MutableStateFlow<FinanceCoachInsight?>(null)
     private val _isRefreshingCoach = MutableStateFlow(false)
     private val _retryTrigger = MutableStateFlow(0)
 
     private val _effects = MutableSharedFlow<InsightsEffect>(extraBufferCapacity = 8)
     val effects: SharedFlow<InsightsEffect> = _effects.asSharedFlow()
+
+    init {
+        refreshCoach(showSnackbar = false)
+    }
 
     private val categoryBreakdownFlow = _selectedRange.flatMapLatest { range ->
         insightsRepository.observeCategoryBreakdown(range)
@@ -82,8 +90,11 @@ class InsightsViewModel @Inject constructor(
         insightsRepository.observeMonthlyTrends(monthCount)
     }
 
-    private val coachFlow = _coachRefreshTrigger.flatMapLatest {
-        insightsRepository.observeLocalCoachInsight()
+    private val coachFlow = combine(
+        insightsRepository.observeLocalCoachInsight(),
+        _aiCoachInsight
+    ) { localCoach, aiCoach ->
+        aiCoach ?: localCoach
     }
 
     private val spendingDataFlow = combine(
@@ -103,12 +114,14 @@ class InsightsViewModel @Inject constructor(
     private val calendarAndTrendsFlow = combine(
         dailyCalendarFlow,
         monthlyTrendsFlow,
+        insightsRepository.observeNetWorthHistory(),
         budgetBillRepository.observeBudgetProgressForCurrentCycle(),
         settingsRepository.settingsFlow
-    ) { dailySpends, trends, budgets, settings ->
+    ) { dailySpends, trends, netWorthHistory, budgets, settings ->
         CalendarTrendsBundle(
             dailySpends = dailySpends,
             trends = trends,
+            netWorthHistory = netWorthHistory,
             budgets = budgets,
             settings = settings
         )
@@ -151,6 +164,29 @@ class InsightsViewModel @Inject constructor(
 
     fun selectInitialSegment(segment: InsightsSegment) {
         _selectedSegment.value = segment
+    }
+
+    fun refreshCoach(showSnackbar: Boolean = true) {
+        viewModelScope.launch {
+            _isRefreshingCoach.value = true
+            try {
+                val insight = insightsRepository.generateAiCoachInsight()
+                _aiCoachInsight.value = insight
+                if (showSnackbar) {
+                    _effects.tryEmit(InsightsEffect.ShowSnackbar("Coach insights refreshed"))
+                }
+            } catch (throwable: Throwable) {
+                if (showSnackbar) {
+                    _effects.tryEmit(
+                        InsightsEffect.ShowSnackbar(
+                            throwable.message ?: "Could not refresh coach insights"
+                        )
+                    )
+                }
+            } finally {
+                _isRefreshingCoach.value = false
+            }
+        }
     }
 
     fun onEvent(event: InsightsUiEvent) {
@@ -198,10 +234,7 @@ class InsightsViewModel @Inject constructor(
             }
 
             InsightsUiEvent.RefreshCoach -> {
-                _isRefreshingCoach.value = true
-                _coachRefreshTrigger.value += 1
-                _isRefreshingCoach.value = false
-                _effects.tryEmit(InsightsEffect.ShowSnackbar("Coach insights refreshed"))
+                refreshCoach(showSnackbar = true)
             }
 
             InsightsUiEvent.AddTransaction -> {
@@ -249,20 +282,15 @@ class InsightsViewModel @Inject constructor(
                 }
         }
 
-        val distinctNetWorths = calTrends.trends.map { it.netWorthMinor }.distinct().size
-        val netWorthPoints = if (activeTrendCycles >= 2 || distinctNetWorths >= 2) {
-            calTrends.trends.map { point ->
+        val snapshotFormatter = DateTimeFormatter.ofPattern("MMM d", Locale.US)
+        val netWorthPoints = calTrends.netWorthHistory
+            .sortedBy { it.epochDay }
+            .map { snapshot ->
                 NetWorthChartPoint(
-                    label = point.label,
-                    netWorthMinor = point.netWorthMinor
+                    label = LocalDate.ofEpochDay(snapshot.epochDay).format(snapshotFormatter),
+                    netWorthMinor = snapshot.netWorthMinor
                 )
             }
-        } else {
-            calTrends.trends.lastOrNull()
-                ?.takeIf { it.netWorthMinor != 0L }
-                ?.let { listOf(NetWorthChartPoint(it.label, it.netWorthMinor)) }
-                ?: emptyList()
-        }
 
         val todayEpochDay = CalendarUtils.todayEpochDay()
         return InsightsUiState.Success(
@@ -303,6 +331,7 @@ class InsightsViewModel @Inject constructor(
     private data class CalendarTrendsBundle(
         val dailySpends: Map<Long, DailyCalendarSpend>,
         val trends: List<MonthlyTrendPoint>,
+        val netWorthHistory: List<NetWorthSnapshotModel>,
         val budgets: List<CategoryBudgetProgress>,
         val settings: MoneySettingsSnapshot
     )

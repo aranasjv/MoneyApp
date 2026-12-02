@@ -24,6 +24,7 @@ import androidx.compose.material.icons.automirrored.rounded.Backspace
 import androidx.compose.material.icons.automirrored.rounded.CallSplit
 import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.CalendarToday
+import androidx.compose.material.icons.rounded.CameraAlt
 import androidx.compose.material.icons.rounded.ChevronLeft
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.ErrorOutline
@@ -75,6 +76,7 @@ fun QuickAddTransactionSheet(
     prefill: QuickAddPrefill = QuickAddPrefill(),
     onDismiss: () -> Unit,
     onSaved: (String) -> Unit = {},
+    onOpenReceiptScan: () -> Unit = {},
     modifier: Modifier = Modifier,
     viewModel: QuickAddViewModel = hiltViewModel()
 ) {
@@ -99,6 +101,7 @@ fun QuickAddTransactionSheet(
     QuickAddTransactionContent(
         uiState = uiState,
         onEvent = viewModel::onEvent,
+        onOpenReceiptScan = onOpenReceiptScan,
         onDismiss = onDismiss,
         modifier = modifier
     )
@@ -110,6 +113,7 @@ internal fun QuickAddTransactionContent(
     uiState: QuickAddUiState,
     onEvent: (QuickAddUiEvent) -> Unit,
     onDismiss: () -> Unit,
+    onOpenReceiptScan: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val success = uiState as? QuickAddUiState.Success
@@ -126,6 +130,18 @@ internal fun QuickAddTransactionContent(
         subtitle = subtitle,
         onDismiss = onDismiss,
         modifier = modifier,
+        headerTrailing = if (success?.isEditing != true) {
+            {
+                MoneyFilterPill(
+                    label = "Scan",
+                    selected = false,
+                    leadingIcon = Icons.Rounded.CameraAlt,
+                    onClick = onOpenReceiptScan
+                )
+            }
+        } else {
+            null
+        },
         footer = if (success != null) {
             {
                 MoneyPrimaryButton(

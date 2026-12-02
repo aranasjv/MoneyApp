@@ -8,6 +8,9 @@ import com.improvement.moneytracker.core.model.BudgetModel
 import com.improvement.moneytracker.core.model.CategoryModel
 import com.improvement.moneytracker.core.model.CategoryType
 import com.improvement.moneytracker.core.model.GoalContributionModel
+import com.improvement.moneytracker.core.model.NetWorthSnapshotModel
+import com.improvement.moneytracker.core.model.RecurringFrequency
+import com.improvement.moneytracker.core.model.RecurringRuleModel
 import com.improvement.moneytracker.core.model.SavingsGoalModel
 import com.improvement.moneytracker.core.model.TagModel
 import com.improvement.moneytracker.core.model.TransactionModel
@@ -126,6 +129,7 @@ fun TransactionWithDetailsRelation.toModel(): TransactionModel = TransactionMode
     analysisSource = runCatching { AnalysisSource.valueOf(transaction.analysisSource) }.getOrDefault(AnalysisSource.MANUAL),
     billId = transaction.billId,
     goalId = transaction.goalId,
+    recurringRuleId = transaction.recurringRuleId,
     isPending = transaction.isPending,
     isFavorite = transaction.isFavorite,
     splits = splits.map { it.toModel() },
@@ -149,6 +153,7 @@ fun TransactionModel.toEntity(): TransactionEntity = TransactionEntity(
     analysisSource = analysisSource.name,
     billId = billId,
     goalId = goalId,
+    recurringRuleId = recurringRuleId,
     isPending = isPending,
     isFavorite = isFavorite
 )
@@ -249,3 +254,51 @@ fun GoalContributionModel.toEntity(goalIdOverride: Long = goalId): GoalContribut
         epochDay = epochDay,
         note = note
     )
+
+fun RecurringRuleEntity.toModel(): RecurringRuleModel = RecurringRuleModel(
+    id = id,
+    ledgerId = ledgerId,
+    title = title,
+    type = runCatching { TransactionType.valueOf(type) }.getOrDefault(TransactionType.EXPENSE),
+    amountMinor = amountMinor,
+    walletId = walletId,
+    toWalletId = toWalletId,
+    categoryId = categoryId,
+    frequency = runCatching { RecurringFrequency.valueOf(frequency) }.getOrDefault(RecurringFrequency.MONTHLY),
+    nextRunEpochDay = nextRunEpochDay,
+    endEpochDay = endEpochDay,
+    autoPost = autoPost,
+    isActive = isActive
+)
+
+fun RecurringRuleModel.toEntity(): RecurringRuleEntity = RecurringRuleEntity(
+    id = id,
+    ledgerId = ledgerId,
+    title = title,
+    type = type.name,
+    amountMinor = amountMinor,
+    walletId = walletId,
+    toWalletId = toWalletId,
+    categoryId = categoryId,
+    frequency = frequency.name,
+    nextRunEpochDay = nextRunEpochDay,
+    endEpochDay = endEpochDay,
+    autoPost = autoPost,
+    isActive = isActive
+)
+
+fun NetWorthSnapshotEntity.toModel(): NetWorthSnapshotModel = NetWorthSnapshotModel(
+    epochDay = epochDay,
+    ledgerId = ledgerId,
+    assetsMinor = assetsMinor,
+    liabilitiesMinor = liabilitiesMinor,
+    netWorthMinor = netWorthMinor
+)
+
+fun NetWorthSnapshotModel.toEntity(): NetWorthSnapshotEntity = NetWorthSnapshotEntity(
+    epochDay = epochDay,
+    ledgerId = ledgerId,
+    assetsMinor = assetsMinor,
+    liabilitiesMinor = liabilitiesMinor,
+    netWorthMinor = netWorthMinor
+)

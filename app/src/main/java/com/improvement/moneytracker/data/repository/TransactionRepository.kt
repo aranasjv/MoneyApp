@@ -1,10 +1,13 @@
 package com.improvement.moneytracker.data.repository
 
+import android.net.Uri
 import androidx.room.withTransaction
 import com.improvement.moneytracker.core.datastore.MoneySettingsDataStore
 import com.improvement.moneytracker.core.model.CategoryModel
+import com.improvement.moneytracker.core.model.ReceiptAnalysisResult
 import com.improvement.moneytracker.core.model.TagModel
 import com.improvement.moneytracker.core.model.TransactionModel
+import com.improvement.moneytracker.data.ai.ReceiptPhotoAnalyzer
 import com.improvement.moneytracker.data.local.CategoryDao
 import com.improvement.moneytracker.data.local.MoneyDatabase
 import com.improvement.moneytracker.data.local.TagDao
@@ -12,6 +15,7 @@ import com.improvement.moneytracker.data.local.TagEntity
 import com.improvement.moneytracker.data.local.TransactionDao
 import com.improvement.moneytracker.data.local.toEntity
 import com.improvement.moneytracker.data.local.toModel
+import com.improvement.moneytracker.data.media.ReceiptPhotoStorage
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
@@ -35,6 +39,12 @@ interface TransactionRepository {
     suspend fun archiveCategory(categoryId: Long, archived: Boolean)
     suspend fun upsertTag(name: String, colorHex: String = "#64748B"): Long
     suspend fun deleteTag(tagId: Long)
+
+    // Phase 2 Receipt Photo Capture & AI Analysis
+    fun createTempReceiptCaptureUri(): Uri
+    suspend fun persistReceiptPhoto(sourceUri: Uri): String?
+    suspend fun deleteOrphanReceiptPhoto(photoPath: String?)
+    suspend fun analyzeReceiptPhoto(photoPath: String): ReceiptAnalysisResult
 }
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -44,7 +54,9 @@ class TransactionRepositoryImpl @Inject constructor(
     private val transactionDao: TransactionDao,
     private val categoryDao: CategoryDao,
     private val tagDao: TagDao,
-    private val settingsDataStore: MoneySettingsDataStore
+    private val settingsDataStore: MoneySettingsDataStore,
+    private val receiptPhotoStorage: ReceiptPhotoStorage,
+    private val receiptPhotoAnalyzer: ReceiptPhotoAnalyzer
 ) : TransactionRepository {
 
     override fun observeTransactions(): Flow<List<TransactionModel>> =
@@ -110,7 +122,12 @@ class TransactionRepositoryImpl @Inject constructor(
     }
 
     override suspend fun deleteTransaction(transactionId: Long) = withContext(Dispatchers.IO) {
+        val existing = transactionDao.getTransactionById(transactionId)?.transaction
         transactionDao.deleteTransaction(transactionId)
+        val path = existing?.receiptPhotoPath
+        if (!path.isNullOrBlank() && transactionDao.countByReceiptPhotoPath(path) == 0) {
+            receiptPhotoStorage.deletePhotoIfExists(path)
+        }
     }
 
     override suspend fun setFavorite(transactionId: Long, isFavorite: Boolean) = withContext(Dispatchers.IO) {
@@ -139,4 +156,19 @@ class TransactionRepositoryImpl @Inject constructor(
     override suspend fun deleteTag(tagId: Long) = withContext(Dispatchers.IO) {
         tagDao.deleteTag(tagId)
     }
+
+    override fun createTempReceiptCaptureUri(): Uri = receiptPhotoStorage.createTempCaptureUri()
+
+    override suspend fun persistReceiptPhoto(sourceUri: Uri): String? =
+        receiptPhotoStorage.persistFromUri(sourceUri)
+
+    override suspend fun deleteOrphanReceiptPhoto(photoPath: String?) = withContext(Dispatchers.IO) {
+        if (photoPath.isNullOrBlank()) return@withContext
+        if (transactionDao.countByReceiptPhotoPath(photoPath) == 0) {
+            receiptPhotoStorage.deletePhotoIfExists(photoPath)
+        }
+    }
+
+    override suspend fun analyzeReceiptPhoto(photoPath: String): ReceiptAnalysisResult =
+        receiptPhotoAnalyzer.analyzeReceiptPhoto(photoPath)
 }

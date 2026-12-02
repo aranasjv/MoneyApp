@@ -3,6 +3,8 @@ package com.improvement.moneytracker.feature.settings.ui
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.improvement.moneytracker.core.datastore.MoneySettingsDataStore
+import com.improvement.moneytracker.core.datastore.MoneySettingsSnapshot
+import com.improvement.moneytracker.core.model.AiProvider
 import com.improvement.moneytracker.core.model.CategoryModel
 import com.improvement.moneytracker.data.repository.SettingsRepository
 import com.improvement.moneytracker.data.repository.TransactionRepository
@@ -29,12 +31,23 @@ class SettingsViewModel @Inject constructor(
 ) : ViewModel() {
 
     private data class SettingsDraft(
+        val hasPin: Boolean = false,
+        val geminiKeyInput: String = "",
+        val hasGeminiKey: Boolean = false,
+        val deepseekKeyInput: String = "",
+        val hasDeepseekKey: Boolean = false,
+        val isTestingConnection: Boolean = false,
+        val connectionTestMessage: String? = null,
+        val connectionTestSuccess: Boolean? = null,
         val isBackupBusy: Boolean = false,
         val statusMessage: String? = null
     )
 
     private val retryTrigger = MutableStateFlow(0)
     private val draftFlow = MutableStateFlow(SettingsDraft())
+
+    @Volatile
+    private var latestSettings: MoneySettingsSnapshot = MoneySettingsSnapshot()
 
     val uiState: StateFlow<SettingsUiState> = retryTrigger
         .flatMapLatest {
@@ -43,17 +56,31 @@ class SettingsViewModel @Inject constructor(
                 transactionRepository.observeAllCategories(),
                 draftFlow
             ) { settings, categories, draft ->
+                latestSettings = settings
                 SettingsUiState.Success(
                     SettingsData(
                         themeMode = settings.themeMode,
                         currencyCode = settings.currencyCode,
                         budgetCycleStartDay = settings.budgetCycleStartDay,
+                        payCycleMode = settings.payCycleMode,
                         hideAmountsPrivacyMode = settings.hideAmountsPrivacyMode,
                         activeLedgerId = settings.activeLedgerId,
                         ledgerSlots = MoneySettingsDataStore.AVAILABLE_LEDGER_SLOTS,
                         billRemindersEnabled = settings.billRemindersEnabled,
                         overspendAlertsEnabled = settings.overspendAlertsEnabled,
                         dailyLogNudgeEnabled = settings.dailyLogNudgeEnabled,
+                        biometricLockEnabled = settings.biometricLockEnabled,
+                        hasPin = draft.hasPin,
+                        aiProvider = settings.aiProvider,
+                        geminiModel = settings.geminiModel,
+                        geminiApiKeyInput = draft.geminiKeyInput,
+                        hasGeminiApiKey = draft.hasGeminiKey,
+                        deepseekModel = settings.deepseekModel,
+                        deepseekApiKeyInput = draft.deepseekKeyInput,
+                        hasDeepseekApiKey = draft.hasDeepseekKey,
+                        isTestingConnection = draft.isTestingConnection,
+                        connectionTestMessage = draft.connectionTestMessage,
+                        connectionTestSuccess = draft.connectionTestSuccess,
                         categories = categories,
                         isBackupBusy = draft.isBackupBusy,
                         statusMessage = draft.statusMessage
@@ -71,6 +98,27 @@ class SettingsViewModel @Inject constructor(
             initialValue = SettingsUiState.Loading
         )
 
+    init {
+        loadSecureSettings()
+    }
+
+    private fun loadSecureSettings() {
+        viewModelScope.launch {
+            val gemini = runCatching { settingsRepository.getGeminiApiKey() }.getOrDefault("")
+            val deepseek = runCatching { settingsRepository.getDeepseekApiKey() }.getOrDefault("")
+            val hasPin = runCatching { settingsRepository.hasPin() }.getOrDefault(false)
+            draftFlow.update {
+                it.copy(
+                    hasPin = hasPin,
+                    geminiKeyInput = gemini,
+                    hasGeminiKey = gemini.isNotBlank(),
+                    deepseekKeyInput = deepseek,
+                    hasDeepseekKey = deepseek.isNotBlank()
+                )
+            }
+        }
+    }
+
     fun onEvent(event: SettingsUiEvent) {
         when (event) {
             is SettingsUiEvent.SelectTheme -> viewModelScope.launch {
@@ -85,6 +133,11 @@ class SettingsViewModel @Inject constructor(
             is SettingsUiEvent.SelectCycleStartDay -> viewModelScope.launch {
                 settingsRepository.setBudgetCycleStartDay(event.day)
                 draftFlow.update { it.copy(statusMessage = "Cycle start set to day ${event.day}") }
+            }
+
+            is SettingsUiEvent.SelectPayCycleMode -> viewModelScope.launch {
+                settingsRepository.setPayCycleMode(event.mode)
+                draftFlow.update { it.copy(statusMessage = "Pay cycle: ${event.mode.label}") }
             }
 
             is SettingsUiEvent.ToggleHideBalances -> viewModelScope.launch {
@@ -109,6 +162,97 @@ class SettingsViewModel @Inject constructor(
             is SettingsUiEvent.ToggleDailyLogNudge -> viewModelScope.launch {
                 settingsRepository.setDailyLogNudgeEnabled(event.enabled)
             }
+
+            is SettingsUiEvent.ToggleBiometricLock -> viewModelScope.launch {
+                settingsRepository.setBiometricLockEnabled(event.enabled)
+                draftFlow.update {
+                    it.copy(
+                        statusMessage = if (event.enabled) {
+                            "App Lock enabled"
+                        } else {
+                            "App Lock disabled"
+                        }
+                    )
+                }
+            }
+
+            is SettingsUiEvent.SavePin -> viewModelScope.launch {
+                val cleanPin = event.pin.filter { it.isDigit() }
+                if (cleanPin.length != 4) {
+                    draftFlow.update { it.copy(statusMessage = "PIN must be exactly 4 digits.") }
+                    return@launch
+                }
+                settingsRepository.savePin(cleanPin)
+                draftFlow.update {
+                    it.copy(
+                        hasPin = true,
+                        statusMessage = "4-digit PIN encrypted & saved"
+                    )
+                }
+            }
+
+            SettingsUiEvent.ClearPin -> viewModelScope.launch {
+                settingsRepository.clearPin()
+                draftFlow.update {
+                    it.copy(
+                        hasPin = false,
+                        statusMessage = "App Lock PIN cleared"
+                    )
+                }
+            }
+
+            is SettingsUiEvent.SelectAiProvider -> viewModelScope.launch {
+                settingsRepository.setAiProvider(event.provider)
+                draftFlow.update { it.copy(connectionTestMessage = null, connectionTestSuccess = null) }
+            }
+
+            is SettingsUiEvent.UpdateGeminiKeyInput -> {
+                draftFlow.update { it.copy(geminiKeyInput = event.value) }
+            }
+
+            is SettingsUiEvent.SelectGeminiModel -> viewModelScope.launch {
+                settingsRepository.setGeminiSettings(draftFlow.value.geminiKeyInput, event.model)
+            }
+
+            SettingsUiEvent.SaveGeminiKey -> viewModelScope.launch {
+                val key = draftFlow.value.geminiKeyInput.trim()
+                val model = latestSettings.geminiModel
+                settingsRepository.setGeminiSettings(key, model)
+                draftFlow.update {
+                    it.copy(
+                        geminiKeyInput = key,
+                        hasGeminiKey = key.isNotBlank(),
+                        connectionTestMessage = null,
+                        connectionTestSuccess = null,
+                        statusMessage = if (key.isBlank()) "Gemini API key cleared" else "Gemini key encrypted & saved"
+                    )
+                }
+            }
+
+            is SettingsUiEvent.UpdateDeepseekKeyInput -> {
+                draftFlow.update { it.copy(deepseekKeyInput = event.value) }
+            }
+
+            is SettingsUiEvent.SelectDeepseekModel -> viewModelScope.launch {
+                settingsRepository.setDeepseekSettings(draftFlow.value.deepseekKeyInput, event.model)
+            }
+
+            SettingsUiEvent.SaveDeepseekKey -> viewModelScope.launch {
+                val key = draftFlow.value.deepseekKeyInput.trim()
+                val model = latestSettings.deepseekModel
+                settingsRepository.setDeepseekSettings(key, model)
+                draftFlow.update {
+                    it.copy(
+                        deepseekKeyInput = key,
+                        hasDeepseekKey = key.isNotBlank(),
+                        connectionTestMessage = null,
+                        connectionTestSuccess = null,
+                        statusMessage = if (key.isBlank()) "DeepSeek API key cleared" else "DeepSeek key encrypted & saved"
+                    )
+                }
+            }
+
+            SettingsUiEvent.TestAiConnection -> runConnectionTest()
 
             is SettingsUiEvent.AddCategory -> viewModelScope.launch {
                 val cleanName = event.name.trim()
@@ -182,6 +326,60 @@ class SettingsViewModel @Inject constructor(
 
             SettingsUiEvent.Retry -> {
                 retryTrigger.value += 1
+                loadSecureSettings()
+            }
+        }
+    }
+
+    private fun runConnectionTest() {
+        val draft = draftFlow.value
+        val settings = latestSettings
+        draftFlow.update {
+            it.copy(
+                isTestingConnection = true,
+                connectionTestMessage = "Testing connection...",
+                connectionTestSuccess = null
+            )
+        }
+        viewModelScope.launch {
+            val result = when (settings.aiProvider) {
+                AiProvider.GEMINI -> settingsRepository.testGeminiApiKey(
+                    apiKey = draft.geminiKeyInput,
+                    model = settings.geminiModel
+                )
+                AiProvider.DEEPSEEK -> settingsRepository.testDeepseekApiKey(
+                    apiKey = draft.deepseekKeyInput,
+                    model = settings.deepseekModel
+                )
+                AiProvider.HYBRID -> {
+                    val geminiRes = if (draft.geminiKeyInput.isNotBlank()) {
+                        settingsRepository.testGeminiApiKey(draft.geminiKeyInput, settings.geminiModel)
+                    } else null
+                    val deepseekRes = if (draft.deepseekKeyInput.isNotBlank()) {
+                        settingsRepository.testDeepseekApiKey(draft.deepseekKeyInput, settings.deepseekModel)
+                    } else null
+                    when {
+                        geminiRes == null && deepseekRes == null ->
+                            Result.failure(IllegalArgumentException("Enter a Gemini or DeepSeek API key first."))
+                        geminiRes != null && geminiRes.isFailure -> geminiRes
+                        deepseekRes != null && deepseekRes.isFailure -> deepseekRes
+                        else -> Result.success(
+                            listOfNotNull(geminiRes?.getOrNull(), deepseekRes?.getOrNull())
+                                .joinToString(" • ")
+                        )
+                    }
+                }
+            }
+
+            draftFlow.update {
+                it.copy(
+                    isTestingConnection = false,
+                    connectionTestMessage = result.fold(
+                        onSuccess = { msg -> msg },
+                        onFailure = { err -> err.message ?: "Connection failed" }
+                    ),
+                    connectionTestSuccess = result.isSuccess
+                )
             }
         }
     }

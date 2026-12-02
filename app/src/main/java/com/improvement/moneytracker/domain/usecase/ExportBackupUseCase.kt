@@ -30,19 +30,23 @@ class ExportBackupUseCase @Inject constructor(
         val bills = db.billDao().getAllBillsOnce().map { it.toModel() }
         val goals = db.savingsGoalDao().getAllGoalsOnce().map { it.toModel() }
         val contributions = db.savingsGoalDao().getAllContributionsOnce().map { it.toModel() }
+        val recurringRules = db.recurringRuleDao().getAllRulesOnce().map { it.toModel() }
+        val snapshots = db.netWorthSnapshotDao().getAllSnapshotsOnce().map { it.toModel() }
 
         val payload = BackupPayload(
-            version = 1,
+            version = 2,
             exportedAtMillis = System.currentTimeMillis(),
             settings = BackupSettingsPayload(
                 themeMode = settings.themeMode.name,
                 currencyCode = settings.currencyCode,
                 budgetCycleStartDay = settings.budgetCycleStartDay,
+                payCycleMode = settings.payCycleMode.name,
                 hideAmountsPrivacyMode = settings.hideAmountsPrivacyMode,
                 activeLedgerId = settings.activeLedgerId,
                 billRemindersEnabled = settings.billRemindersEnabled,
                 overspendAlertsEnabled = settings.overspendAlertsEnabled,
                 dailyLogNudgeEnabled = settings.dailyLogNudgeEnabled,
+                biometricLockEnabled = settings.biometricLockEnabled,
                 aiProvider = settings.aiProvider.name,
                 geminiModel = settings.geminiModel,
                 deepseekModel = settings.deepseekModel
@@ -54,7 +58,9 @@ class ExportBackupUseCase @Inject constructor(
             budgets = budgets,
             bills = bills,
             savingsGoals = goals,
-            goalContributions = contributions
+            goalContributions = contributions,
+            recurringRules = recurringRules,
+            netWorthSnapshots = snapshots
         )
         json.encodeToString(payload)
     }

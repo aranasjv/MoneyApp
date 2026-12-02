@@ -290,6 +290,7 @@ private fun InsightsSuccessContent(
                 item(key = "coach_card") {
                     LocalFinanceCoachCard(
                         insight = state.coachInsight,
+                        isRefreshing = state.isRefreshingCoach,
                         onOpenFullTips = { showCoachSheet = true }
                     )
                 }
@@ -402,6 +403,10 @@ private fun InsightsSuccessContent(
             insight = state.coachInsight,
             isRefreshing = state.isRefreshingCoach,
             onRefresh = { onEvent(InsightsUiEvent.RefreshCoach) },
+            onOpenSettings = {
+                showCoachSheet = false
+                onEvent(InsightsUiEvent.OpenSettings)
+            },
             onDismiss = { showCoachSheet = false }
         )
     }
@@ -410,32 +415,63 @@ private fun InsightsSuccessContent(
 @Composable
 private fun LocalFinanceCoachCard(
     insight: FinanceCoachInsight,
+    isRefreshing: Boolean,
     onOpenFullTips: () -> Unit
 ) {
+    val sourceBadge = insight.source.coachBadgeLabel()
     MoneyCard {
         Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            Surface(
-                shape = CircleShape,
-                color = MaterialTheme.colorScheme.primaryContainer
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Icon(
-                    imageVector = Icons.Rounded.AutoAwesome,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.onPrimaryContainer,
-                    modifier = Modifier
-                        .padding(6.dp)
-                        .size(16.dp)
+                Surface(
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.primaryContainer
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.AutoAwesome,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                        modifier = Modifier
+                            .padding(6.dp)
+                            .size(16.dp)
+                    )
+                }
+                Text(
+                    text = "Finance Coach",
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.primary
                 )
             }
-            Text(
-                text = "Local Finance Coach",
-                style = MaterialTheme.typography.labelLarge,
-                fontWeight = FontWeight.Bold,
-                color = MaterialTheme.colorScheme.primary
-            )
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                if (isRefreshing) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(14.dp),
+                        strokeWidth = 2.dp
+                    )
+                }
+                Surface(
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh
+                ) {
+                    Text(
+                        text = sourceBadge,
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                    )
+                }
+            }
         }
 
         Spacer(modifier = Modifier.height(8.dp))

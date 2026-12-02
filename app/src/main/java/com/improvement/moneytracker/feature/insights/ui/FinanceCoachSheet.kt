@@ -14,6 +14,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -30,9 +31,18 @@ import com.improvement.moneytracker.domain.FinanceSuggestionItem
 import com.improvement.moneytracker.ui.components.MoneyHeaderIconButton
 import com.improvement.moneytracker.ui.components.MoneyModalBottomSheet
 import com.improvement.moneytracker.ui.components.MoneyPrimaryButton
+import com.improvement.moneytracker.ui.components.MoneySecondaryTonalButton
 import com.improvement.moneytracker.ui.components.SectionMicroHeader
 import com.improvement.moneytracker.ui.theme.MoneyTokens
 import com.improvement.moneytracker.ui.theme.financeColors
+
+internal fun AnalysisSource.coachBadgeLabel(): String = when (this) {
+    AnalysisSource.DEEPSEEK -> "DeepSeek"
+    AnalysisSource.GEMINI -> "Gemini"
+    AnalysisSource.LOCAL -> "Local Coach"
+    AnalysisSource.DEMO -> "Demo"
+    AnalysisSource.MANUAL -> "Manual"
+}
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -40,17 +50,12 @@ fun FinanceCoachSheet(
     insight: FinanceCoachInsight,
     isRefreshing: Boolean = false,
     onRefresh: () -> Unit,
+    onOpenSettings: () -> Unit = {},
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val finance = MaterialTheme.financeColors
-    val sourceLabel = when (insight.source) {
-        AnalysisSource.GEMINI -> "Gemini Coach"
-        AnalysisSource.DEEPSEEK -> "DeepSeek Coach"
-        AnalysisSource.LOCAL -> "Local Finance Coach"
-        AnalysisSource.DEMO -> "Demo Coach"
-        AnalysisSource.MANUAL -> "Manual Summary"
-    }
+    val sourceLabel = insight.source.coachBadgeLabel()
 
     MoneyModalBottomSheet(
         title = "Finance Coach",
@@ -65,22 +70,50 @@ fun FinanceCoachSheet(
             )
         },
         footer = {
-            MoneyPrimaryButton(
-                onClick = onRefresh,
-                enabled = !isRefreshing,
-                modifier = Modifier.fillMaxWidth()
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Icon(
-                    imageVector = Icons.Rounded.Refresh,
-                    contentDescription = null,
-                    modifier = Modifier.size(18.dp)
-                )
-                Spacer(modifier = Modifier.width(8.dp))
-                Text(
-                    text = if (isRefreshing) "Refreshing..." else "Refresh Coach Tips",
-                    style = MaterialTheme.typography.labelLarge,
-                    fontWeight = FontWeight.Bold
-                )
+                if (insight.source == AnalysisSource.LOCAL) {
+                    MoneySecondaryTonalButton(
+                        onClick = {
+                            onDismiss()
+                            onOpenSettings()
+                        },
+                        height = MoneyTokens.PrimaryCtaHeight,
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Key,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = "Setup Key",
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                }
+                MoneyPrimaryButton(
+                    onClick = onRefresh,
+                    enabled = !isRefreshing,
+                    modifier = Modifier.weight(1.3f)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Refresh,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = if (isRefreshing) "Refreshing..." else "Refresh Coach Tips",
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
             }
         }
     ) {
@@ -91,24 +124,44 @@ fun FinanceCoachSheet(
         ) {
             Column(
                 modifier = Modifier.padding(14.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp)
+                verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Icon(
-                        imageVector = Icons.Rounded.AutoAwesome,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(18.dp)
-                    )
-                    Text(
-                        text = insight.headline,
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
+                    Row(
+                        modifier = Modifier.weight(1f),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.AutoAwesome,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Text(
+                            text = insight.headline,
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Surface(
+                        shape = CircleShape,
+                        color = MaterialTheme.colorScheme.surfaceContainerLow
+                    ) {
+                        Text(
+                            text = sourceLabel,
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                        )
+                    }
                 }
                 Text(
                     text = insight.summary,

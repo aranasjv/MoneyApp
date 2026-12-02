@@ -5,6 +5,8 @@ import com.improvement.moneytracker.core.model.AnalysisSource
 import com.improvement.moneytracker.core.model.TransactionModel
 import com.improvement.moneytracker.core.model.TransactionType
 import com.improvement.moneytracker.core.model.WalletModel
+import com.improvement.moneytracker.data.local.NetWorthSnapshotDao
+import com.improvement.moneytracker.data.local.NetWorthSnapshotEntity
 import com.improvement.moneytracker.data.local.TransactionDao
 import com.improvement.moneytracker.data.local.WalletDao
 import com.improvement.moneytracker.data.local.toEntity
@@ -34,6 +36,7 @@ interface WalletRepository {
         targetBalanceMinor: Long,
         note: String = "Balance reconciliation"
     ): Long?
+    suspend fun recordTodayNetWorthSnapshot()
 }
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -41,13 +44,21 @@ interface WalletRepository {
 class WalletRepositoryImpl @Inject constructor(
     private val walletDao: WalletDao,
     private val transactionDao: TransactionDao,
+    private val netWorthSnapshotDao: NetWorthSnapshotDao,
     private val settingsDataStore: MoneySettingsDataStore
 ) : WalletRepository {
 
     override fun observeWalletsWithBalance(): Flow<List<WalletWithBalance>> =
         settingsDataStore.settingsFlow.flatMapLatest { settings ->
-            val cycleKey = CalendarUtils.currentCycleKey(settings.budgetCycleStartDay)
-            val cycleRange = CalendarUtils.cycleDateRange(cycleKey, settings.budgetCycleStartDay)
+            val cycleKey = CalendarUtils.currentCycleKey(
+                cycleStartDay = settings.budgetCycleStartDay,
+                payCycleMode = settings.payCycleMode
+            )
+            val cycleRange = CalendarUtils.cycleDateRange(
+                cycleKey = cycleKey,
+                cycleStartDay = settings.budgetCycleStartDay,
+                payCycleMode = settings.payCycleMode
+            )
             combine(
                 walletDao.observeActiveWallets(settings.activeLedgerId),
                 transactionDao.observeTransactionsByLedger(settings.activeLedgerId)
@@ -69,20 +80,24 @@ class WalletRepositoryImpl @Inject constructor(
 
     override suspend fun upsertWallet(wallet: WalletModel): Long = withContext(Dispatchers.IO) {
         val settings = settingsDataStore.getSnapshotOnce()
-        walletDao.upsertWallet(
+        val id = walletDao.upsertWallet(
             wallet.copy(
                 ledgerId = settings.activeLedgerId,
                 currencyCode = wallet.currencyCode.ifBlank { settings.currencyCode }
             ).toEntity()
         )
+        recordTodayNetWorthSnapshot()
+        id
     }
 
     override suspend fun archiveWallet(walletId: Long, archived: Boolean) = withContext(Dispatchers.IO) {
         walletDao.setArchived(walletId, archived)
+        recordTodayNetWorthSnapshot()
     }
 
     override suspend fun deleteWallet(walletId: Long) = withContext(Dispatchers.IO) {
         walletDao.deleteWallet(walletId)
+        recordTodayNetWorthSnapshot()
     }
 
     override suspend fun reconcileWalletBalance(
@@ -107,10 +122,27 @@ class WalletRepositoryImpl @Inject constructor(
             notes = note.trim().ifEmpty { "Balance reconciliation" },
             analysisSource = AnalysisSource.MANUAL
         )
-        transactionDao.upsertTransactionWithDetails(
+        val txId = transactionDao.upsertTransactionWithDetails(
             entity = adjustment.toEntity(),
             splits = emptyList(),
             tagIds = emptyList()
+        )
+        recordTodayNetWorthSnapshot()
+        txId
+    }
+
+    override suspend fun recordTodayNetWorthSnapshot() = withContext(Dispatchers.IO) {
+        val settings = settingsDataStore.getSnapshotOnce()
+        val wallets = observeWalletsWithBalance().first()
+        val summary = NetWorthCalculator.calculate(wallets)
+        netWorthSnapshotDao.upsertSnapshot(
+            NetWorthSnapshotEntity(
+                epochDay = CalendarUtils.todayEpochDay(),
+                ledgerId = settings.activeLedgerId,
+                assetsMinor = summary.assetsMinor,
+                liabilitiesMinor = summary.liabilitiesMinor,
+                netWorthMinor = summary.netWorthMinor
+            )
         )
     }
 }

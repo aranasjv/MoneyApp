@@ -63,25 +63,44 @@ class BudgetBillRepositoryImpl @Inject constructor(
 
     override fun observeBudgetsForCurrentCycle(): Flow<List<BudgetModel>> =
         settingsDataStore.settingsFlow.flatMapLatest { settings ->
-            val cycleKey = CalendarUtils.currentCycleKey(settings.budgetCycleStartDay)
+            val cycleKey = CalendarUtils.currentCycleKey(
+                cycleStartDay = settings.budgetCycleStartDay,
+                payCycleMode = settings.payCycleMode
+            )
             budgetDao.observeBudgetsForCycle(settings.activeLedgerId, cycleKey)
                 .map { list -> list.map { it.toModel() } }
         }
 
     override fun observeBudgetProgressForCurrentCycle(): Flow<List<CategoryBudgetProgress>> =
         settingsDataStore.settingsFlow.flatMapLatest { settings ->
-            val cycleKey = CalendarUtils.currentCycleKey(settings.budgetCycleStartDay)
-            val cycleRange = CalendarUtils.cycleDateRange(cycleKey, settings.budgetCycleStartDay)
+            val cycleKey = CalendarUtils.currentCycleKey(
+                cycleStartDay = settings.budgetCycleStartDay,
+                payCycleMode = settings.payCycleMode
+            )
+            val cycleRange = CalendarUtils.cycleDateRange(
+                cycleKey = cycleKey,
+                cycleStartDay = settings.budgetCycleStartDay,
+                payCycleMode = settings.payCycleMode
+            )
+            val prevCycleKey = CalendarUtils.previousCycleKey(cycleKey, settings.payCycleMode)
+            val prevCycleRange = CalendarUtils.cycleDateRange(
+                cycleKey = prevCycleKey,
+                cycleStartDay = settings.budgetCycleStartDay,
+                payCycleMode = settings.payCycleMode
+            )
             combine(
                 budgetDao.observeBudgetsForCycle(settings.activeLedgerId, cycleKey),
+                budgetDao.observeBudgetsForCycle(settings.activeLedgerId, prevCycleKey),
                 categoryDao.observeAllCategories(settings.activeLedgerId),
                 transactionDao.observeTransactionsByLedger(settings.activeLedgerId)
-            ) { budgets, categories, transactions ->
+            ) { budgets, prevBudgets, categories, transactions ->
                 CashflowAggregator.computeBudgetProgress(
                     budgets = budgets.map { it.toModel() },
                     categories = categories.map { it.toModel() },
                     transactions = transactions.map { it.toModel() },
-                    cycleRange = cycleRange
+                    cycleRange = cycleRange,
+                    previousCycleBudgets = prevBudgets.map { it.toModel() },
+                    previousCycleRange = prevCycleRange
                 )
             }
         }
@@ -89,7 +108,11 @@ class BudgetBillRepositoryImpl @Inject constructor(
     override fun observeBillsWithStatus(): Flow<List<BillWithComputedStatus>> =
         settingsDataStore.settingsFlow.flatMapLatest { settings ->
             val today = CalendarUtils.todayEpochDay()
-            val cycleKey = CalendarUtils.currentCycleKey(settings.budgetCycleStartDay, today)
+            val cycleKey = CalendarUtils.currentCycleKey(
+                cycleStartDay = settings.budgetCycleStartDay,
+                todayEpochDay = today,
+                payCycleMode = settings.payCycleMode
+            )
             billDao.observeBillsByLedger(settings.activeLedgerId).map { entities ->
                 entities.map { entity ->
                     val model = entity.toModel()
@@ -97,7 +120,8 @@ class BudgetBillRepositoryImpl @Inject constructor(
                         bill = model,
                         currentCycleKey = cycleKey,
                         cycleStartDay = settings.budgetCycleStartDay,
-                        todayEpochDay = today
+                        todayEpochDay = today,
+                        payCycleMode = settings.payCycleMode
                     )
                     BillWithComputedStatus(
                         bill = model,
@@ -112,7 +136,10 @@ class BudgetBillRepositoryImpl @Inject constructor(
     override suspend fun upsertBudget(budget: BudgetModel): Long = withContext(Dispatchers.IO) {
         val settings = settingsDataStore.getSnapshotOnce()
         val cycleKey = budget.cycleKey.ifBlank {
-            CalendarUtils.currentCycleKey(settings.budgetCycleStartDay)
+            CalendarUtils.currentCycleKey(
+                cycleStartDay = settings.budgetCycleStartDay,
+                payCycleMode = settings.payCycleMode
+            )
         }
         val existing = if (budget.id == 0L) {
             budgetDao.findBudget(settings.activeLedgerId, cycleKey, budget.categoryId)
@@ -137,7 +164,10 @@ class BudgetBillRepositoryImpl @Inject constructor(
     ) = withContext(Dispatchers.IO) {
         val settings = settingsDataStore.getSnapshotOnce()
         val ledgerId = settings.activeLedgerId
-        val cycleKey = CalendarUtils.currentCycleKey(settings.budgetCycleStartDay)
+        val cycleKey = CalendarUtils.currentCycleKey(
+            cycleStartDay = settings.budgetCycleStartDay,
+            payCycleMode = settings.payCycleMode
+        )
         db.withTransaction {
             val existingOverall = budgetDao.findBudget(ledgerId, cycleKey, null)
             budgetDao.upsertBudget(
@@ -184,7 +214,11 @@ class BudgetBillRepositoryImpl @Inject constructor(
         epochDay: Long
     ): Long? = withContext(Dispatchers.IO) {
         val settings = settingsDataStore.getSnapshotOnce()
-        val cycleKey = CalendarUtils.currentCycleKey(settings.budgetCycleStartDay, epochDay)
+        val cycleKey = CalendarUtils.currentCycleKey(
+            cycleStartDay = settings.budgetCycleStartDay,
+            todayEpochDay = epochDay,
+            payCycleMode = settings.payCycleMode
+        )
         val bill = billDao.getBillById(billId) ?: return@withContext null
 
         db.withTransaction {

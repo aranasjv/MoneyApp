@@ -7,6 +7,8 @@ import com.improvement.moneytracker.data.local.BillDao
 import com.improvement.moneytracker.data.local.BudgetDao
 import com.improvement.moneytracker.data.local.CategoryDao
 import com.improvement.moneytracker.data.local.MoneyDatabase
+import com.improvement.moneytracker.data.local.NetWorthSnapshotDao
+import com.improvement.moneytracker.data.local.RecurringRuleDao
 import com.improvement.moneytracker.data.local.SavingsGoalDao
 import com.improvement.moneytracker.data.local.TagDao
 import com.improvement.moneytracker.data.local.TransactionDao
@@ -17,6 +19,8 @@ import com.improvement.moneytracker.data.repository.GoalRepository
 import com.improvement.moneytracker.data.repository.GoalRepositoryImpl
 import com.improvement.moneytracker.data.repository.InsightsRepository
 import com.improvement.moneytracker.data.repository.InsightsRepositoryImpl
+import com.improvement.moneytracker.data.repository.RecurringRuleRepository
+import com.improvement.moneytracker.data.repository.RecurringRuleRepositoryImpl
 import com.improvement.moneytracker.data.repository.SettingsRepository
 import com.improvement.moneytracker.data.repository.SettingsRepositoryImpl
 import com.improvement.moneytracker.data.repository.TransactionRepository
@@ -65,6 +69,12 @@ object AppProvideModule {
     fun provideSavingsGoalDao(db: MoneyDatabase): SavingsGoalDao = db.savingsGoalDao()
 
     @Provides
+    fun provideRecurringRuleDao(db: MoneyDatabase): RecurringRuleDao = db.recurringRuleDao()
+
+    @Provides
+    fun provideNetWorthSnapshotDao(db: MoneyDatabase): NetWorthSnapshotDao = db.netWorthSnapshotDao()
+
+    @Provides
     @Singleton
     fun provideOkHttpClient(): OkHttpClient = OkHttpClient.Builder()
         .connectTimeout(15, TimeUnit.SECONDS)
@@ -109,6 +119,10 @@ abstract class AppBindModule {
     @Binds
     @Singleton
     abstract fun bindInsightsRepository(impl: InsightsRepositoryImpl): InsightsRepository
+
+    @Binds
+    @Singleton
+    abstract fun bindRecurringRuleRepository(impl: RecurringRuleRepositoryImpl): RecurringRuleRepository
 
     @Binds
     @Singleton

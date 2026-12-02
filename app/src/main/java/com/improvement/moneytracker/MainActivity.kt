@@ -37,7 +37,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ReceiptLong
 import androidx.compose.material.icons.rounded.AccountBalanceWallet
 import androidx.compose.material.icons.rounded.Add
-import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.CameraAlt
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.Insights
 import androidx.compose.material3.Icon
@@ -50,6 +50,7 @@ import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -72,7 +73,10 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.ViewModel
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.viewModelScope
 import androidx.navigation.NavGraph.Companion.findStartDestination
 import androidx.navigation.compose.NavHost
@@ -92,9 +96,12 @@ import com.improvement.moneytracker.feature.insights.ui.FinanceCoachSheet
 import com.improvement.moneytracker.feature.insights.ui.InsightsRoute
 import com.improvement.moneytracker.feature.ledger.ui.LedgerRoute
 import com.improvement.moneytracker.feature.ledger.ui.LedgerViewModel
+import com.improvement.moneytracker.feature.ledger.ui.RecurringRulesSheet
 import com.improvement.moneytracker.feature.plan.ui.PlanRoute
 import com.improvement.moneytracker.feature.quickadd.ui.QuickAddPrefill
 import com.improvement.moneytracker.feature.quickadd.ui.QuickAddTransactionSheet
+import com.improvement.moneytracker.feature.quickadd.ui.ReceiptScanSheet
+import com.improvement.moneytracker.feature.security.ui.AppLockOverlay
 import com.improvement.moneytracker.feature.settings.ui.SettingsRoute
 import com.improvement.moneytracker.ui.components.BottomScrollFadeScrim
 import com.improvement.moneytracker.ui.components.MoneyPrimaryButton
@@ -105,19 +112,22 @@ import com.improvement.moneytracker.ui.theme.PinkFloatingSparklesOverlay
 import com.improvement.moneytracker.ui.theme.financeColors
 import dagger.hilt.android.AndroidEntryPoint
 import dagger.hilt.android.lifecycle.HiltViewModel
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
 import javax.inject.Inject
 
 @HiltViewModel
 class AppShellViewModel @Inject constructor(
-    settingsRepository: SettingsRepository,
-    insightsRepository: InsightsRepository
+    private val settingsRepository: SettingsRepository,
+    private val insightsRepository: InsightsRepository
 ) : ViewModel() {
 
     val themeMode: StateFlow<ThemeMode> = settingsRepository.settingsFlow
@@ -128,7 +138,46 @@ class AppShellViewModel @Inject constructor(
             initialValue = ThemeMode.LIGHT
         )
 
-    val coachInsight: StateFlow<FinanceCoachInsight> = insightsRepository.observeLocalCoachInsight()
+    val biometricLockEnabled: StateFlow<Boolean> = settingsRepository.settingsFlow
+        .map { it.biometricLockEnabled }
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5_000),
+            initialValue = false
+        )
+
+    private val _hasPin = MutableStateFlow(false)
+    val hasPin: StateFlow<Boolean> = _hasPin.asStateFlow()
+
+    private val _isLocked = MutableStateFlow(false)
+    val isLocked: StateFlow<Boolean> = _isLocked.asStateFlow()
+
+    private val _isSecurityChecked = MutableStateFlow(false)
+    val isSecurityChecked: StateFlow<Boolean> = _isSecurityChecked.asStateFlow()
+
+    private val _aiCoachInsight = MutableStateFlow<FinanceCoachInsight?>(null)
+
+    private val localCoachInsight: StateFlow<FinanceCoachInsight> =
+        insightsRepository.observeLocalCoachInsight()
+            .stateIn(
+                scope = viewModelScope,
+                started = SharingStarted.WhileSubscribed(5_000),
+                initialValue = FinanceCoachInsight(
+                    headline = "Building your cashflow snapshot",
+                    summary = "Add transactions or budgets to generate tailored spending insights.",
+                    highlights = emptyList(),
+                    suggestions = emptyList(),
+                    source = AnalysisSource.LOCAL
+                )
+            )
+
+    private val _isRefreshingCoach = MutableStateFlow(false)
+    val isRefreshingCoach: StateFlow<Boolean> = _isRefreshingCoach.asStateFlow()
+
+    val coachInsight: StateFlow<FinanceCoachInsight> = combine(
+        _aiCoachInsight,
+        localCoachInsight
+    ) { ai, local -> ai ?: local }
         .stateIn(
             scope = viewModelScope,
             started = SharingStarted.WhileSubscribed(5_000),
@@ -141,13 +190,48 @@ class AppShellViewModel @Inject constructor(
             )
         )
 
-    private val _isRefreshingCoach = MutableStateFlow(false)
-    val isRefreshingCoach: StateFlow<Boolean> = _isRefreshingCoach
+    init {
+        viewModelScope.launch {
+            val snapshot = runCatching { settingsRepository.settingsFlow.first() }.getOrNull()
+            _hasPin.value = runCatching { settingsRepository.hasPin() }.getOrDefault(false)
+            _isLocked.value = snapshot?.biometricLockEnabled == true
+            _isSecurityChecked.value = true
+        }
+    }
+
+    fun refreshSecurityState() {
+        viewModelScope.launch {
+            _hasPin.value = runCatching { settingsRepository.hasPin() }.getOrDefault(false)
+        }
+    }
+
+    fun lockIfEnabled() {
+        viewModelScope.launch {
+            val snapshot = runCatching { settingsRepository.settingsFlow.first() }.getOrNull()
+            _hasPin.value = runCatching { settingsRepository.hasPin() }.getOrDefault(false)
+            if (snapshot?.biometricLockEnabled == true) {
+                _isLocked.value = true
+            }
+        }
+    }
+
+    fun unlockApp() {
+        _isLocked.value = false
+    }
+
+    fun verifyPin(pin: String): Boolean = runBlocking {
+        runCatching { settingsRepository.verifyPin(pin) }.getOrDefault(false)
+    }
 
     fun refreshCoach() {
+        if (_isRefreshingCoach.value) return
         viewModelScope.launch {
             _isRefreshingCoach.value = true
-            delay(250)
+            runCatching {
+                insightsRepository.generateAiCoachInsight()
+            }.onSuccess { insight ->
+                _aiCoachInsight.value = insight
+            }
             _isRefreshingCoach.value = false
         }
     }
@@ -220,9 +304,12 @@ fun MoneyTrackerAppShell(
     val coroutineScope = rememberCoroutineScope()
     val density = LocalDensity.current
     val layoutDirection = LocalLayoutDirection.current
+    val lifecycleOwner = LocalLifecycleOwner.current
 
     var showSettingsSheet by rememberSaveable { mutableStateOf(false) }
     var showCoachSheet by rememberSaveable { mutableStateOf(false) }
+    var showReceiptScanSheet by rememberSaveable { mutableStateOf(false) }
+    var showRecurringRulesSheet by rememberSaveable { mutableStateOf(false) }
     var activeQuickAddPrefill by remember { mutableStateOf<QuickAddPrefill?>(null) }
 
     var pendingPlanSegment by rememberSaveable { mutableStateOf<PlanSegment?>(null) }
@@ -230,8 +317,23 @@ fun MoneyTrackerAppShell(
     var planAddRequestToken by rememberSaveable { mutableIntStateOf(0) }
     var navBarHeightPx by remember { mutableIntStateOf(0) }
 
+    val isSecurityChecked by shellViewModel.isSecurityChecked.collectAsState()
+    val isLocked by shellViewModel.isLocked.collectAsState()
+    val hasPin by shellViewModel.hasPin.collectAsState()
     val coachInsight by shellViewModel.coachInsight.collectAsState()
     val isRefreshingCoach by shellViewModel.isRefreshingCoach.collectAsState()
+
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_STOP) {
+                shellViewModel.lockIfEnabled()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+        }
+    }
 
     fun navigateToTab(destination: AppDestination) {
         if (navController.currentDestination?.route == destination.route) return
@@ -270,6 +372,14 @@ fun MoneyTrackerAppShell(
     }
 
     Box(modifier = Modifier.fillMaxSize()) {
+        if (!isSecurityChecked) {
+            Surface(
+                modifier = Modifier.fillMaxSize(),
+                color = MaterialTheme.colorScheme.background
+            ) {}
+            return@Box
+        }
+
         Scaffold(
             modifier = Modifier.fillMaxSize(),
             containerColor = MaterialTheme.colorScheme.background,
@@ -306,7 +416,10 @@ fun MoneyTrackerAppShell(
                     composable(AppDestination.HOME.route) {
                         HomeRoute(
                             onOpenQuickAdd = { prefill -> activeQuickAddPrefill = prefill },
-                            onOpenCoachSheet = { showCoachSheet = true },
+                            onOpenCoachSheet = {
+                                showCoachSheet = true
+                                shellViewModel.refreshCoach()
+                            },
                             onOpenSettings = { showSettingsSheet = true },
                             onNavigateToLedger = { navigateToTab(AppDestination.LEDGER) },
                             onNavigateToPlan = { navigateToTab(AppDestination.PLAN) },
@@ -329,6 +442,7 @@ fun MoneyTrackerAppShell(
                                     ledgerViewModel.undoDelete(id)
                                 }
                             },
+                            onOpenRecurringRules = { showRecurringRulesSheet = true },
                             contentPadding = innerPadding,
                             modifier = Modifier.fillMaxSize(),
                             viewModel = ledgerViewModel
@@ -412,7 +526,7 @@ fun MoneyTrackerAppShell(
                 onOpenQuickAdd = {
                     activeQuickAddPrefill = QuickAddPrefill(type = TransactionType.EXPENSE)
                 },
-                onOpenCoach = { showCoachSheet = true },
+                onOpenReceiptScan = { showReceiptScanSheet = true },
                 onPlanAdd = { planAddRequestToken += 1 }
             )
         }
@@ -436,6 +550,36 @@ fun MoneyTrackerAppShell(
                     coroutineScope.launch {
                         snackbarHostState.showSnackbar(msg)
                     }
+                },
+                onOpenReceiptScan = {
+                    activeQuickAddPrefill = null
+                    showReceiptScanSheet = true
+                }
+            )
+        }
+
+        if (showReceiptScanSheet) {
+            ReceiptScanSheet(
+                onDismiss = { showReceiptScanSheet = false },
+                onSaved = { msg ->
+                    coroutineScope.launch {
+                        snackbarHostState.showSnackbar(msg)
+                    }
+                },
+                onOpenSettings = {
+                    showReceiptScanSheet = false
+                    showSettingsSheet = true
+                }
+            )
+        }
+
+        if (showRecurringRulesSheet) {
+            RecurringRulesSheet(
+                onDismiss = { showRecurringRulesSheet = false },
+                onShowMessage = { msg ->
+                    coroutineScope.launch {
+                        snackbarHostState.showSnackbar(msg)
+                    }
                 }
             )
         }
@@ -445,18 +589,42 @@ fun MoneyTrackerAppShell(
                 insight = coachInsight,
                 isRefreshing = isRefreshingCoach,
                 onRefresh = { shellViewModel.refreshCoach() },
+                onOpenSettings = {
+                    showCoachSheet = false
+                    showSettingsSheet = true
+                },
                 onDismiss = { showCoachSheet = false }
             )
         }
 
         if (showSettingsSheet) {
             SettingsRoute(
-                onDismiss = { showSettingsSheet = false },
+                onDismiss = {
+                    showSettingsSheet = false
+                    shellViewModel.refreshSecurityState()
+                },
+                onOpenRecurringRules = {
+                    showSettingsSheet = false
+                    showRecurringRulesSheet = true
+                },
                 onShowSnackbar = { msg ->
                     coroutineScope.launch {
                         snackbarHostState.showSnackbar(msg)
                     }
                 }
+            )
+        }
+
+        // App Lock Gate (cold start + returning from background when enabled)
+        AnimatedVisibility(
+            visible = isLocked,
+            enter = fadeIn(),
+            exit = fadeOut()
+        ) {
+            AppLockOverlay(
+                hasPin = hasPin,
+                onVerifyPin = shellViewModel::verifyPin,
+                onUnlocked = shellViewModel::unlockApp
             )
         }
     }
@@ -467,7 +635,7 @@ private fun FloatingThumbActionCluster(
     currentDestination: AppDestination,
     activePlanSegment: PlanSegment,
     onOpenQuickAdd: () -> Unit,
-    onOpenCoach: () -> Unit,
+    onOpenReceiptScan: () -> Unit,
     onPlanAdd: () -> Unit
 ) {
     Row(
@@ -479,9 +647,9 @@ private fun FloatingThumbActionCluster(
         verticalAlignment = Alignment.CenterVertically
     ) {
         when (currentDestination) {
-            AppDestination.HOME -> {
+            AppDestination.HOME, AppDestination.LEDGER -> {
                 MoneySecondaryTonalButton(
-                    onClick = onOpenCoach,
+                    onClick = onOpenReceiptScan,
                     pillShape = true,
                     height = MoneyTokens.FloatingActionHeight,
                     containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
@@ -489,13 +657,13 @@ private fun FloatingThumbActionCluster(
                     modifier = Modifier.weight(0.72f)
                 ) {
                     Icon(
-                        imageVector = Icons.Rounded.AutoAwesome,
+                        imageVector = Icons.Rounded.CameraAlt,
                         contentDescription = null,
                         modifier = Modifier.size(17.dp)
                     )
                     Spacer(modifier = Modifier.width(5.dp))
                     Text(
-                        text = "Coach",
+                        text = "Scan",
                         style = MaterialTheme.typography.labelLarge,
                         fontWeight = FontWeight.Bold,
                         maxLines = 1,
@@ -506,28 +674,6 @@ private fun FloatingThumbActionCluster(
                     onClick = onOpenQuickAdd,
                     height = MoneyTokens.FloatingActionHeight,
                     modifier = Modifier.weight(1.38f)
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Add,
-                        contentDescription = null,
-                        modifier = Modifier.size(MoneyTokens.ButtonIconSize)
-                    )
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text(
-                        text = "Add Transaction",
-                        style = MaterialTheme.typography.labelLarge,
-                        fontWeight = FontWeight.ExtraBold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-            }
-
-            AppDestination.LEDGER -> {
-                MoneyPrimaryButton(
-                    onClick = onOpenQuickAdd,
-                    height = MoneyTokens.FloatingActionHeight,
-                    modifier = Modifier.fillMaxWidth()
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.Add,

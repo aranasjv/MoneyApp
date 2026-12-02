@@ -3,9 +3,9 @@ package com.improvement.moneytracker.domain
 import com.improvement.moneytracker.core.model.BudgetModel
 import com.improvement.moneytracker.core.model.CategoryModel
 import com.improvement.moneytracker.core.model.DailySpendStatus
+import com.improvement.moneytracker.core.model.PayCycleMode
 import com.improvement.moneytracker.core.model.TransactionModel
 import com.improvement.moneytracker.core.model.TransactionType
-import java.time.LocalDate
 import java.time.YearMonth
 import java.time.format.TextStyle
 import java.util.Locale
@@ -122,11 +122,17 @@ object CashflowAggregator {
         budgets: List<BudgetModel>,
         categories: List<CategoryModel>,
         transactions: List<TransactionModel>,
-        cycleRange: LongRange
+        cycleRange: LongRange,
+        previousCycleBudgets: List<BudgetModel> = emptyList(),
+        previousCycleRange: LongRange? = null
     ): List<CategoryBudgetProgress> {
         val catById = categories.associateBy { it.id }
         val spendByCat = categorySpendMap(transactions, cycleRange)
         val totalCycleSpend = summarizeCycle("", transactions, cycleRange).expenseMinor
+
+        val prevBudgetsByCat = previousCycleBudgets.associateBy { it.categoryId }
+        val prevSpendByCat = previousCycleRange?.let { categorySpendMap(transactions, it) }.orEmpty()
+        val prevTotalSpend = previousCycleRange?.let { summarizeCycle("", transactions, it).expenseMinor } ?: 0L
 
         return budgets.map { budget ->
             val cat = budget.categoryId?.let { catById[it] }
@@ -135,13 +141,33 @@ object CashflowAggregator {
             } else {
                 spendByCat[budget.categoryId] ?: 0L
             }
-            val remaining = (budget.limitMinor - spent).coerceAtLeast(0L)
-            val ratio = if (budget.limitMinor > 0L) {
-                (spent.toFloat() / budget.limitMinor.toFloat()).coerceAtLeast(0f)
+
+            val rolloverDelta = if (budget.rolloverEnabled && previousCycleRange != null) {
+                val prevBudget = prevBudgetsByCat[budget.categoryId]
+                if (prevBudget != null) {
+                    val prevSpent = if (budget.categoryId == null) {
+                        prevTotalSpend
+                    } else {
+                        prevSpendByCat[budget.categoryId] ?: 0L
+                    }
+                    prevBudget.limitMinor - prevSpent
+                } else {
+                    0L
+                }
+            } else {
+                0L
+            }
+
+            val effectiveLimit = (budget.limitMinor + rolloverDelta).coerceAtLeast(0L)
+            val remaining = (effectiveLimit - spent).coerceAtLeast(0L)
+            val ratio = if (effectiveLimit > 0L) {
+                (spent.toFloat() / effectiveLimit.toFloat()).coerceAtLeast(0f)
+            } else if (spent > 0L) {
+                1f
             } else {
                 0f
             }
-            val pct = if (budget.limitMinor > 0L) ((spent * 100.0) / budget.limitMinor).toInt() else 0
+            val pct = if (effectiveLimit > 0L) ((spent * 100.0) / effectiveLimit).toInt() else if (spent > 0L) 100 else 0
             CategoryBudgetProgress(
                 budget = budget,
                 category = cat,
@@ -149,8 +175,10 @@ object CashflowAggregator {
                 spentMinor = spent,
                 remainingMinor = remaining,
                 progressRatio = ratio,
-                isNearLimit = pct >= budget.alertThresholdPct && spent <= budget.limitMinor,
-                isOverBudget = spent > budget.limitMinor
+                isNearLimit = pct >= budget.alertThresholdPct && spent <= effectiveLimit,
+                isOverBudget = spent > effectiveLimit,
+                effectiveLimitMinor = effectiveLimit,
+                rolloverDeltaMinor = rolloverDelta
             )
         }
     }
@@ -158,11 +186,12 @@ object CashflowAggregator {
     fun monthOverMonthComparison(
         transactions: List<TransactionModel>,
         currentCycleKey: String,
-        cycleStartDay: Int
+        cycleStartDay: Int,
+        payCycleMode: PayCycleMode = PayCycleMode.MONTHLY
     ): MonthOverMonthComparison {
-        val currentRange = CalendarUtils.cycleDateRange(currentCycleKey, cycleStartDay)
-        val prevKey = CalendarUtils.previousCycleKey(currentCycleKey)
-        val prevRange = CalendarUtils.cycleDateRange(prevKey, cycleStartDay)
+        val currentRange = CalendarUtils.cycleDateRange(currentCycleKey, cycleStartDay, payCycleMode)
+        val prevKey = CalendarUtils.previousCycleKey(currentCycleKey, payCycleMode)
+        val prevRange = CalendarUtils.cycleDateRange(prevKey, cycleStartDay, payCycleMode)
 
         val currentSummary = summarizeCycle(currentCycleKey, transactions, currentRange)
         val prevSummary = summarizeCycle(prevKey, transactions, prevRange)
@@ -225,24 +254,24 @@ object CashflowAggregator {
         wallets: List<WalletWithBalance>,
         currentCycleKey: String,
         cycleStartDay: Int,
-        monthCount: Int = 6
+        monthCount: Int = 6,
+        payCycleMode: PayCycleMode = PayCycleMode.MONTHLY
     ): List<MonthlyTrendPoint> {
         val safeCount = monthCount.coerceIn(1, 12)
         val keys = ArrayList<String>(safeCount)
         var cursor = currentCycleKey
         repeat(safeCount) {
             keys.add(cursor)
-            cursor = CalendarUtils.previousCycleKey(cursor)
+            cursor = CalendarUtils.previousCycleKey(cursor, payCycleMode)
         }
         keys.reverse()
 
         val currentNetWorth = NetWorthCalculator.calculate(wallets).netWorthMinor
         val cycleCashflows = keys.map { key ->
-            val range = CalendarUtils.cycleDateRange(key, cycleStartDay)
+            val range = CalendarUtils.cycleDateRange(key, cycleStartDay, payCycleMode)
             summarizeCycle(key, transactions, range)
         }
 
-        // Derive historical net worth backwards from current net worth
         val netWorthByIndex = LongArray(cycleCashflows.size)
         if (cycleCashflows.isNotEmpty()) {
             netWorthByIndex[cycleCashflows.lastIndex] = currentNetWorth
@@ -252,8 +281,14 @@ object CashflowAggregator {
         }
 
         return cycleCashflows.mapIndexed { idx, summary ->
-            val ym = runCatching { YearMonth.parse(summary.cycleKey) }.getOrElse { YearMonth.now() }
-            val label = ym.month.getDisplayName(TextStyle.SHORT, Locale.US)
+            val baseKey = summary.cycleKey.substringBeforeLast("-", missingDelimiterValue = summary.cycleKey)
+            val ym = runCatching { YearMonth.parse(baseKey) }.getOrElse { YearMonth.now() }
+            val monthShort = ym.month.getDisplayName(TextStyle.SHORT, Locale.US)
+            val label = when {
+                summary.cycleKey.endsWith("-A") -> "$monthShort 1-15"
+                summary.cycleKey.endsWith("-B") -> "$monthShort 16+"
+                else -> monthShort
+            }
             MonthlyTrendPoint(
                 cycleKey = summary.cycleKey,
                 label = label,

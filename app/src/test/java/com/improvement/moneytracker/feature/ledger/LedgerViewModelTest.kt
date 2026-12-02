@@ -8,12 +8,15 @@ import app.cash.turbine.test
 import com.improvement.moneytracker.core.datastore.MoneySettingsSnapshot
 import com.improvement.moneytracker.core.model.CategoryModel
 import com.improvement.moneytracker.core.model.CategoryType
+import com.improvement.moneytracker.core.model.RecurringFrequency
+import com.improvement.moneytracker.core.model.RecurringRuleModel
 import com.improvement.moneytracker.core.model.TagModel
 import com.improvement.moneytracker.core.model.TransactionModel
 import com.improvement.moneytracker.core.model.TransactionSplitModel
 import com.improvement.moneytracker.core.model.TransactionType
 import com.improvement.moneytracker.core.model.WalletModel
 import com.improvement.moneytracker.core.model.WalletType
+import com.improvement.moneytracker.data.repository.RecurringRuleRepository
 import com.improvement.moneytracker.data.repository.SettingsRepository
 import com.improvement.moneytracker.data.repository.TransactionRepository
 import com.improvement.moneytracker.data.repository.WalletRepository
@@ -52,6 +55,7 @@ class LedgerViewModelTest {
     private lateinit var transactionRepository: TransactionRepository
     private lateinit var walletRepository: WalletRepository
     private lateinit var settingsRepository: SettingsRepository
+    private lateinit var recurringRuleRepository: RecurringRuleRepository
 
     private lateinit var transactionsFlow: MutableStateFlow<List<TransactionModel>>
 
@@ -118,6 +122,7 @@ class LedgerViewModelTest {
         transactionRepository = mockk(relaxed = true)
         walletRepository = mockk(relaxed = true)
         settingsRepository = mockk(relaxed = true)
+        recurringRuleRepository = mockk(relaxed = true)
 
         transactionsFlow = MutableStateFlow(sampleTransactions)
 
@@ -139,6 +144,21 @@ class LedgerViewModelTest {
             )
         )
         every { settingsRepository.settingsFlow } returns flowOf(MoneySettingsSnapshot())
+        every { recurringRuleRepository.observeRecurringRules() } returns flowOf(
+            listOf(
+                RecurringRuleModel(
+                    id = 1L,
+                    title = "Meralco",
+                    amountMinor = 245_000L,
+                    walletId = 1L,
+                    frequency = RecurringFrequency.MONTHLY,
+                    nextRunEpochDay = decDay1
+                )
+            )
+        )
+        every { recurringRuleRepository.observePendingRecurringTransactions() } returns flowOf(
+            listOf(sampleTransactions.first().copy(id = 99L, isPending = true))
+        )
     }
 
     @After
@@ -155,7 +175,8 @@ class LedgerViewModelTest {
                 return LedgerViewModel(
                     transactionRepository = transactionRepository,
                     walletRepository = walletRepository,
-                    settingsRepository = settingsRepository
+                    settingsRepository = settingsRepository,
+                    recurringRuleRepository = recurringRuleRepository
                 ) as T
             }
         }
@@ -272,6 +293,25 @@ class LedgerViewModelTest {
                 val restoreEffect = awaitItem() as LedgerEffect.ShowMessage
                 assertEquals("Restored transaction", restoreEffect.message)
 
+                cancelAndIgnoreRemainingEvents()
+            }
+            cancelAndIgnoreRemainingEvents()
+        }
+    }
+
+    @Test
+    fun recurringRulesSummary_reflectsCountsAndEmitsOpenRecurringRulesEffect() = runTest(testDispatcher) {
+        val vm = createViewModel()
+        vm.selectMonth(currentMonth)
+
+        vm.uiState.test {
+            val state = awaitSuccessMatching { it.selectedMonth == currentMonth }
+            assertEquals(1, state.recurringRulesCount)
+            assertEquals(1, state.pendingRecurringCount)
+
+            vm.effects.test {
+                vm.onEvent(LedgerUiEvent.OpenRecurringRules)
+                assertEquals(LedgerEffect.OpenRecurringRules, awaitItem())
                 cancelAndIgnoreRemainingEvents()
             }
             cancelAndIgnoreRemainingEvents()

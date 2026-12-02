@@ -53,6 +53,8 @@ sealed interface LedgerUiState {
         val monthlyCashflow: MonthlyCashflowSummary,
         val dayGroups: List<LedgerDayGroup> = emptyList(),
         val totalMatchingCount: Int = 0,
+        val recurringRulesCount: Int = 0,
+        val pendingRecurringCount: Int = 0,
         val inspectingTransaction: TransactionItemUi? = null
     ) : LedgerUiState
 
@@ -78,6 +80,7 @@ sealed interface LedgerUiEvent {
     data class DeleteTransaction(val transaction: TransactionModel) : LedgerUiEvent
     data class UndoDelete(val transactionId: Long) : LedgerUiEvent
     data object OpenAddTransaction : LedgerUiEvent
+    data object OpenRecurringRules : LedgerUiEvent
     data object Retry : LedgerUiEvent
 }
 
@@ -89,4 +92,5 @@ sealed interface LedgerEffect {
     ) : LedgerEffect
     data class OpenEdit(val transaction: TransactionModel) : LedgerEffect
     data object OpenAdd : LedgerEffect
+    data object OpenRecurringRules : LedgerEffect
 }

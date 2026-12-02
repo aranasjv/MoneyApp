@@ -3,6 +3,7 @@ package com.improvement.moneytracker.feature.settings.ui
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.annotation.VisibleForTesting
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -16,16 +17,26 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Category
+import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.ErrorOutline
+import androidx.compose.material.icons.rounded.Key
+import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Person
+import androidx.compose.material.icons.rounded.Repeat
 import androidx.compose.material.icons.rounded.Restore
 import androidx.compose.material.icons.rounded.TableView
+import androidx.compose.material.icons.rounded.Visibility
+import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -40,17 +51,25 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import com.improvement.moneytracker.core.designsystem.EmptyStatePanel
+import com.improvement.moneytracker.core.model.AiProvider
+import com.improvement.moneytracker.core.model.PayCycleMode
 import com.improvement.moneytracker.core.model.ThemeMode
+import com.improvement.moneytracker.core.network.DeepSeekCoachClient
+import com.improvement.moneytracker.core.network.GeminiVisionClient
 import com.improvement.moneytracker.ui.components.MoneyFilterPill
 import com.improvement.moneytracker.ui.components.MoneyModalBottomSheet
 import com.improvement.moneytracker.ui.components.MoneyPrimaryButton
 import com.improvement.moneytracker.ui.components.MoneySecondaryTonalButton
 import com.improvement.moneytracker.ui.components.MoneySegmentedControl
 import com.improvement.moneytracker.ui.theme.MoneyTokens
+import com.improvement.moneytracker.ui.theme.financeColors
 
 private val SUPPORTED_CURRENCIES = listOf(
     "PHP" to "PHP (₱)",
@@ -66,6 +85,7 @@ private val CYCLE_START_PRESETS = listOf(
 @Composable
 fun SettingsRoute(
     onDismiss: () -> Unit,
+    onOpenRecurringRules: () -> Unit = {},
     onShowSnackbar: (String) -> Unit = {},
     viewModel: SettingsViewModel = hiltViewModel()
 ) {
@@ -106,7 +126,7 @@ fun SettingsRoute(
 
     MoneyModalBottomSheet(
         title = "Settings",
-        subtitle = "Theme, currency, ledger slot & data backup",
+        subtitle = "Theme, pay cycle, security, BYOK AI & backup",
         onDismiss = onDismiss,
         footer = {
             MoneyPrimaryButton(
@@ -125,6 +145,7 @@ fun SettingsRoute(
             uiState = uiState,
             onEvent = viewModel::onEvent,
             onOpenCategoriesManager = { showCategoriesManager = true },
+            onOpenRecurringRules = onOpenRecurringRules,
             onRequestExportBackup = {
                 exportBackupLauncher.launch("moneytracker_backup.json")
             },
@@ -160,6 +181,7 @@ internal fun SettingsSheetContent(
     uiState: SettingsUiState,
     onEvent: (SettingsUiEvent) -> Unit,
     onOpenCategoriesManager: () -> Unit,
+    onOpenRecurringRules: () -> Unit,
     onRequestExportBackup: () -> Unit,
     onRequestRestoreBackup: () -> Unit,
     onRequestExportCsv: () -> Unit,
@@ -190,12 +212,17 @@ internal fun SettingsSheetContent(
 
         is SettingsUiState.Success -> {
             val data = uiState.data
+            var showGeminiKey by rememberSaveable { mutableStateOf(false) }
+            var showDeepseekKey by rememberSaveable { mutableStateOf(false) }
+            var showPinEditor by rememberSaveable { mutableStateOf(false) }
+            var pinDraft by rememberSaveable { mutableStateOf("") }
+
             Column(
                 modifier = modifier.fillMaxWidth(),
                 verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
-                // 1. Appearance, Currency & Cycle
-                SettingsSectionBlock(title = "Appearance & Currency") {
+                // 1. Appearance, Currency & Pay Cycle
+                SettingsSectionBlock(title = "Appearance, Currency & Cycle") {
                     MoneySegmentedControl(
                         options = ThemeMode.entries.map { it.label },
                         selectedIndex = ThemeMode.entries.indexOf(data.themeMode).coerceAtLeast(0),
@@ -215,19 +242,36 @@ internal fun SettingsSheetContent(
                     }
                     Spacer(modifier = Modifier.height(10.dp))
                     Text(
-                        text = "Budget Cycle Start Day",
+                        text = "Pay-Cycle Mode",
                         style = MaterialTheme.typography.labelMedium,
                         fontWeight = FontWeight.SemiBold,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                     Spacer(modifier = Modifier.height(6.dp))
-                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        items(CYCLE_START_PRESETS, key = { it.first }) { (day, label) ->
-                            MoneyFilterPill(
-                                label = label,
-                                selected = data.budgetCycleStartDay == day,
-                                onClick = { onEvent(SettingsUiEvent.SelectCycleStartDay(day)) }
-                            )
+                    MoneySegmentedControl(
+                        options = PayCycleMode.entries.map { it.label },
+                        selectedIndex = PayCycleMode.entries.indexOf(data.payCycleMode).coerceAtLeast(0),
+                        onSelect = { idx ->
+                            onEvent(SettingsUiEvent.SelectPayCycleMode(PayCycleMode.entries[idx]))
+                        }
+                    )
+                    if (data.payCycleMode == PayCycleMode.MONTHLY) {
+                        Spacer(modifier = Modifier.height(10.dp))
+                        Text(
+                            text = "Budget Cycle Start Day",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Spacer(modifier = Modifier.height(6.dp))
+                        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            items(CYCLE_START_PRESETS, key = { it.first }) { (day, label) ->
+                                MoneyFilterPill(
+                                    label = label,
+                                    selected = data.budgetCycleStartDay == day,
+                                    onClick = { onEvent(SettingsUiEvent.SelectCycleStartDay(day)) }
+                                )
+                            }
                         }
                     }
                     Spacer(modifier = Modifier.height(6.dp))
@@ -239,10 +283,10 @@ internal fun SettingsSheetContent(
                     )
                 }
 
-                // 2. Active Ledger Slot
+                // 2. Active Ledger Slot (Personal / Household)
                 SettingsSectionBlock(
                     title = "Ledger Slot",
-                    subtitle = "Isolate wallets, transactions, budgets, and goals per ledger."
+                    subtitle = "Isolate wallets, transactions, budgets, recurring rules, and goals per ledger."
                 ) {
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         items(data.ledgerSlots, key = { it.id }) { slot ->
@@ -256,26 +300,310 @@ internal fun SettingsSheetContent(
                     }
                 }
 
-                // 3. Categories Manager
+                // 3. Categories & Recurring Rules
                 SettingsSectionBlock(
-                    title = "Categories",
-                    subtitle = "${data.categories.count { !it.isArchived }} active • Manage Expense & Income groups"
+                    title = "Categories & Automation",
+                    subtitle = "${data.categories.count { !it.isArchived }} active categories • Manage scheduled rules"
                 ) {
-                    MoneySecondaryTonalButton(
-                        onClick = onOpenCategoriesManager,
-                        modifier = Modifier.fillMaxWidth()
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Category,
-                            contentDescription = null,
-                            modifier = Modifier.size(MoneyTokens.ButtonIconSize)
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text("Manage Categories", fontWeight = FontWeight.SemiBold)
+                        MoneySecondaryTonalButton(
+                            onClick = onOpenCategoriesManager,
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Category,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(modifier = Modifier.width(5.dp))
+                            Text(
+                                text = "Categories",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        MoneySecondaryTonalButton(
+                            onClick = onOpenRecurringRules,
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Repeat,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(modifier = Modifier.width(5.dp))
+                            Text(
+                                text = "Recurring Rules",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
                     }
                 }
 
-                // 4. Smart Alerts & Reminders
+                // 4. Security & Privacy (Biometric / PIN App Lock)
+                SettingsSectionBlock(
+                    title = "Security & Privacy",
+                    subtitle = if (data.hasPin) "4-digit PIN configured (encrypted in Keystore)" else "Uses device biometrics / screen lock when enabled"
+                ) {
+                    SettingsSwitchRow(
+                        label = "Biometric / PIN Lock",
+                        subtitle = "Require unlock on app launch and when returning from background",
+                        checked = data.biometricLockEnabled,
+                        onCheckedChange = { onEvent(SettingsUiEvent.ToggleBiometricLock(it)) }
+                    )
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        MoneySecondaryTonalButton(
+                            onClick = { showPinEditor = !showPinEditor },
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Lock,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(modifier = Modifier.width(5.dp))
+                            Text(
+                                text = if (data.hasPin) "Change 4-Digit PIN" else "Set 4-Digit PIN",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        if (data.hasPin) {
+                            MoneySecondaryTonalButton(
+                                onClick = {
+                                    onEvent(SettingsUiEvent.ClearPin)
+                                    showPinEditor = false
+                                    pinDraft = ""
+                                }
+                            ) {
+                                Text(
+                                    text = "Clear PIN",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            }
+                        }
+                    }
+
+                    AnimatedVisibility(visible = showPinEditor) {
+                        Column(
+                            modifier = Modifier.padding(top = 10.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            OutlinedTextField(
+                                value = pinDraft,
+                                onValueChange = { raw ->
+                                    val digits = raw.filter { it.isDigit() }.take(4)
+                                    pinDraft = digits
+                                },
+                                label = { Text("4-Digit PIN") },
+                                placeholder = { Text("••••") },
+                                singleLine = true,
+                                visualTransformation = PasswordVisualTransformation(),
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                            MoneySecondaryTonalButton(
+                                onClick = {
+                                    onEvent(SettingsUiEvent.SavePin(pinDraft))
+                                    if (pinDraft.length == 4) {
+                                        pinDraft = ""
+                                        showPinEditor = false
+                                    }
+                                },
+                                enabled = pinDraft.length == 4,
+                                containerColor = MaterialTheme.colorScheme.primaryContainer,
+                                contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text("Save Encrypted PIN", fontWeight = FontWeight.Bold)
+                            }
+                        }
+                    }
+                }
+
+                // 5. AI Keys (Encrypted BYOK)
+                SettingsSectionBlock(
+                    title = "AI Keys (Encrypted BYOK)",
+                    subtitle = "Keys stay in Android Keystore and are excluded from backups."
+                ) {
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        items(AiProvider.entries, key = { it.name }) { provider ->
+                            val shortLabel = when (provider) {
+                                AiProvider.HYBRID -> "Hybrid"
+                                AiProvider.GEMINI -> "Gemini Only"
+                                AiProvider.DEEPSEEK -> "DeepSeek Only"
+                            }
+                            MoneyFilterPill(
+                                label = shortLabel,
+                                selected = provider == data.aiProvider,
+                                onClick = { onEvent(SettingsUiEvent.SelectAiProvider(provider)) },
+                                leadingIcon = Icons.Rounded.AutoAwesome
+                            )
+                        }
+                    }
+
+                    if (data.aiProvider == AiProvider.GEMINI || data.aiProvider == AiProvider.HYBRID) {
+                        Spacer(modifier = Modifier.height(12.dp))
+                        Text(
+                            text = "Gemini Vision Key (Receipt Photo Scan)",
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Spacer(modifier = Modifier.height(6.dp))
+                        OutlinedTextField(
+                            value = data.geminiApiKeyInput,
+                            onValueChange = { onEvent(SettingsUiEvent.UpdateGeminiKeyInput(it)) },
+                            modifier = Modifier.fillMaxWidth(),
+                            singleLine = true,
+                            label = { Text("Gemini API Key") },
+                            placeholder = { Text("AIza...") },
+                            visualTransformation = if (showGeminiKey) {
+                                VisualTransformation.None
+                            } else {
+                                PasswordVisualTransformation()
+                            },
+                            trailingIcon = {
+                                IconButton(onClick = { showGeminiKey = !showGeminiKey }) {
+                                    Icon(
+                                        imageVector = if (showGeminiKey) {
+                                            Icons.Rounded.VisibilityOff
+                                        } else {
+                                            Icons.Rounded.Visibility
+                                        },
+                                        contentDescription = if (showGeminiKey) "Hide key" else "Show key"
+                                    )
+                                }
+                            }
+                        )
+                        Spacer(modifier = Modifier.height(8.dp))
+                        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            items(GeminiVisionClient.SUPPORTED_MODELS) { model ->
+                                MoneyFilterPill(
+                                    label = model,
+                                    selected = data.geminiModel == model,
+                                    onClick = { onEvent(SettingsUiEvent.SelectGeminiModel(model)) }
+                                )
+                            }
+                        }
+                        Spacer(modifier = Modifier.height(8.dp))
+                        MoneySecondaryTonalButton(
+                            onClick = { onEvent(SettingsUiEvent.SaveGeminiKey) },
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Icon(Icons.Rounded.Key, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Save Gemini Key", fontWeight = FontWeight.SemiBold)
+                        }
+                    }
+
+                    if (data.aiProvider == AiProvider.DEEPSEEK || data.aiProvider == AiProvider.HYBRID) {
+                        Spacer(modifier = Modifier.height(12.dp))
+                        Text(
+                            text = "DeepSeek Key (AI Finance Coach)",
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Spacer(modifier = Modifier.height(6.dp))
+                        OutlinedTextField(
+                            value = data.deepseekApiKeyInput,
+                            onValueChange = { onEvent(SettingsUiEvent.UpdateDeepseekKeyInput(it)) },
+                            modifier = Modifier.fillMaxWidth(),
+                            singleLine = true,
+                            label = { Text("DeepSeek API Key") },
+                            placeholder = { Text("sk-...") },
+                            visualTransformation = if (showDeepseekKey) {
+                                VisualTransformation.None
+                            } else {
+                                PasswordVisualTransformation()
+                            },
+                            trailingIcon = {
+                                IconButton(onClick = { showDeepseekKey = !showDeepseekKey }) {
+                                    Icon(
+                                        imageVector = if (showDeepseekKey) {
+                                            Icons.Rounded.VisibilityOff
+                                        } else {
+                                            Icons.Rounded.Visibility
+                                        },
+                                        contentDescription = if (showDeepseekKey) "Hide key" else "Show key"
+                                    )
+                                }
+                            }
+                        )
+                        Spacer(modifier = Modifier.height(8.dp))
+                        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            items(DeepSeekCoachClient.SUPPORTED_MODELS) { model ->
+                                MoneyFilterPill(
+                                    label = model,
+                                    selected = data.deepseekModel == model,
+                                    onClick = { onEvent(SettingsUiEvent.SelectDeepseekModel(model)) }
+                                )
+                            }
+                        }
+                        Spacer(modifier = Modifier.height(8.dp))
+                        MoneySecondaryTonalButton(
+                            onClick = { onEvent(SettingsUiEvent.SaveDeepseekKey) },
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Icon(Icons.Rounded.Key, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Save DeepSeek Key", fontWeight = FontWeight.SemiBold)
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(10.dp))
+                    MoneySecondaryTonalButton(
+                        onClick = { onEvent(SettingsUiEvent.TestAiConnection) },
+                        enabled = !data.isTestingConnection,
+                        containerColor = MaterialTheme.colorScheme.primaryContainer,
+                        contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        if (data.isTestingConnection) {
+                            CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text("Testing Connection...")
+                        } else {
+                            Icon(Icons.Rounded.CheckCircle, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Test AI Connection", fontWeight = FontWeight.Bold)
+                        }
+                    }
+
+                    if (!data.connectionTestMessage.isNullOrBlank()) {
+                        Spacer(modifier = Modifier.height(8.dp))
+                        val finance = MaterialTheme.financeColors
+                        val tint = when (data.connectionTestSuccess) {
+                            true -> finance.incomeGreen
+                            false -> finance.expenseRed
+                            null -> MaterialTheme.colorScheme.onSurfaceVariant
+                        }
+                        Text(
+                            text = data.connectionTestMessage,
+                            style = MaterialTheme.typography.bodySmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = tint
+                        )
+                    }
+                }
+
+                // 6. Smart Alerts & Reminders
                 SettingsSectionBlock(title = "Alerts & Reminders") {
                     SettingsSwitchRow(
                         label = "Bill Due Reminders",
@@ -297,7 +625,7 @@ internal fun SettingsSheetContent(
                     )
                 }
 
-                // 5. Data Ownership (SAF JSON Backup/Restore + CSV Export)
+                // 7. Data Ownership (SAF JSON Backup/Restore + CSV Export)
                 SettingsSectionBlock(
                     title = "Data Ownership (Local SAF)",
                     subtitle = "Export or restore full JSON ledger backups, or export transactions as CSV."

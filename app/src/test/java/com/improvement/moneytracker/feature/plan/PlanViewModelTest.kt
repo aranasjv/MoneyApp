@@ -138,6 +138,7 @@ class PlanViewModelTest {
                 savingsRatePct = 64
             )
         )
+        every { budgetBillRepository.observeBudgetsForCurrentCycle() } returns flowOf(budgets.map { it.budget })
         every { budgetBillRepository.observeBudgetProgressForCurrentCycle() } returns flowOf(budgets)
         every { budgetBillRepository.observeBillsWithStatus() } returns flowOf(bills)
         every { goalRepository.observeGoalsProgress() } returns flowOf(goals)
@@ -238,9 +239,10 @@ class PlanViewModelTest {
         )
 
         vm.effects.test {
-            vm.onEvent(PlanUiEvent.ApplyAutoBudget(4_500_000L, allocations))
+            vm.onEvent(PlanUiEvent.ApplyAutoBudget(4_500_000L, allocations, rolloverEnabled = true))
             advanceUntilIdle()
             coVerify { budgetBillRepository.applyAutoBudgetAllocation(4_500_000L, allocations) }
+            coVerify { budgetBillRepository.upsertBudget(match { it.rolloverEnabled }) }
             assertEquals(PlanEffect.ShowSnackbar("50/30/20 budget applied"), awaitItem())
 
             vm.onEvent(PlanUiEvent.MarkBillPaid(7L))
@@ -248,6 +250,34 @@ class PlanViewModelTest {
             coVerify { budgetBillRepository.markBillPaid(7L) }
             assertEquals(PlanEffect.ShowSnackbar("Bill marked as paid"), awaitItem())
 
+            cancelAndIgnoreRemainingEvents()
+        }
+    }
+
+    @Test
+    fun `rollover effectiveLimitMinor and rolloverDeltaMinor surface in PlanUiState`() = runTest(testDispatcher) {
+        val budgetsWithRollover = listOf(
+            CategoryBudgetProgress(
+                budget = BudgetModel(id = 1L, categoryId = null, cycleKey = "2026-12", limitMinor = 3_000_000L, rolloverEnabled = true),
+                category = null,
+                title = "Overall Monthly Budget",
+                spentMinor = 1_600_000L,
+                remainingMinor = 1_900_000L,
+                progressRatio = 0.46f,
+                isNearLimit = false,
+                isOverBudget = false,
+                effectiveLimitMinor = 3_500_000L,
+                rolloverDeltaMinor = 500_000L
+            )
+        )
+        stubHappyPath(budgets = budgetsWithRollover)
+        val vm = createViewModel()
+
+        vm.uiState.test {
+            assertEquals(PlanUiState.Loading, awaitItem())
+            val state = awaitItem() as PlanUiState.Success
+            assertEquals(3_500_000L, state.totalMonthlyBudgetLimitMinor)
+            assertEquals(500_000L, state.overallBudget?.rolloverDeltaMinor)
             cancelAndIgnoreRemainingEvents()
         }
     }

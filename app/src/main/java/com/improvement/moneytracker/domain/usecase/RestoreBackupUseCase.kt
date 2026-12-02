@@ -5,6 +5,7 @@ import com.improvement.moneytracker.core.datastore.BackupFileGateway
 import com.improvement.moneytracker.core.datastore.MoneySettingsDataStore
 import com.improvement.moneytracker.core.model.AiProvider
 import com.improvement.moneytracker.core.model.BackupPayload
+import com.improvement.moneytracker.core.model.PayCycleMode
 import com.improvement.moneytracker.core.model.ThemeMode
 import com.improvement.moneytracker.data.local.MoneyDatabase
 import com.improvement.moneytracker.data.local.toEntity
@@ -26,6 +27,8 @@ class RestoreBackupUseCase @Inject constructor(
             val payload = json.decodeFromString<BackupPayload>(rawJson)
 
             db.withTransaction {
+                val snapshotDao = db.netWorthSnapshotDao()
+                val recurringDao = db.recurringRuleDao()
                 val goalDao = db.savingsGoalDao()
                 val billDao = db.billDao()
                 val budgetDao = db.budgetDao()
@@ -35,6 +38,8 @@ class RestoreBackupUseCase @Inject constructor(
                 val walletDao = db.walletDao()
 
                 // Clear in reverse FK dependency order
+                snapshotDao.clearAllSnapshots()
+                recurringDao.clearAllRules()
                 goalDao.clearAllContributions()
                 goalDao.clearAllGoals()
                 billDao.clearAllBills()
@@ -85,6 +90,22 @@ class RestoreBackupUseCase @Inject constructor(
                     billIdMap[bill.id] = newId
                 }
 
+                val recurringRuleIdMap = HashMap<Long, Long>()
+                payload.recurringRules.forEach { rule ->
+                    val mappedWallet = walletIdMap[rule.walletId] ?: return@forEach
+                    val mappedToWallet = rule.toWalletId?.let { walletIdMap[it] }
+                    val mappedCategory = rule.categoryId?.let { categoryIdMap[it] }
+                    val newId = recurringDao.upsertRule(
+                        rule.toEntity().copy(
+                            id = 0L,
+                            walletId = mappedWallet,
+                            toWalletId = mappedToWallet,
+                            categoryId = mappedCategory
+                        )
+                    )
+                    recurringRuleIdMap[rule.id] = newId
+                }
+
                 val txIdMap = HashMap<Long, Long>()
                 payload.transactions.forEach { tx ->
                     val mappedWallet = walletIdMap[tx.walletId] ?: return@forEach
@@ -92,6 +113,7 @@ class RestoreBackupUseCase @Inject constructor(
                     val mappedCategory = tx.categoryId?.let { categoryIdMap[it] }
                     val mappedBill = tx.billId?.let { billIdMap[it] }
                     val mappedGoal = tx.goalId?.let { goalIdMap[it] }
+                    val mappedRule = tx.recurringRuleId?.let { recurringRuleIdMap[it] }
                     val mappedSplits = tx.splits.mapNotNull { split ->
                         val splitCat = categoryIdMap[split.categoryId] ?: return@mapNotNull null
                         split.toEntity(transactionIdOverride = 0L).copy(id = 0L, categoryId = splitCat)
@@ -105,6 +127,7 @@ class RestoreBackupUseCase @Inject constructor(
                             categoryId = mappedCategory,
                             billId = mappedBill,
                             goalId = mappedGoal,
+                            recurringRuleId = mappedRule,
                             receiptPhotoPath = null
                         ),
                         splits = mappedSplits,
@@ -130,20 +153,28 @@ class RestoreBackupUseCase @Inject constructor(
                         )
                     )
                 }
+
+                if (payload.netWorthSnapshots.isNotEmpty()) {
+                    snapshotDao.upsertAll(payload.netWorthSnapshots.map { it.toEntity() })
+                }
             }
 
-            // Restore settings in DataStore (excluding encrypted API keys)
+            // Restore settings in DataStore (excluding encrypted API keys & PIN)
             val s = payload.settings
             runCatching { ThemeMode.valueOf(s.themeMode) }.getOrNull()?.let {
                 settingsDataStore.setThemeMode(it)
             }
             settingsDataStore.setCurrencyCode(s.currencyCode)
             settingsDataStore.setBudgetCycleStartDay(s.budgetCycleStartDay)
+            runCatching { PayCycleMode.valueOf(s.payCycleMode) }.getOrNull()?.let {
+                settingsDataStore.setPayCycleMode(it)
+            }
             settingsDataStore.setHideAmountsPrivacyMode(s.hideAmountsPrivacyMode)
             settingsDataStore.setActiveLedgerId(s.activeLedgerId)
             settingsDataStore.setBillRemindersEnabled(s.billRemindersEnabled)
             settingsDataStore.setOverspendAlertsEnabled(s.overspendAlertsEnabled)
             settingsDataStore.setDailyLogNudgeEnabled(s.dailyLogNudgeEnabled)
+            settingsDataStore.setBiometricLockEnabled(s.biometricLockEnabled)
             runCatching { AiProvider.valueOf(s.aiProvider) }.getOrNull()?.let {
                 settingsDataStore.setAiProvider(it)
             }

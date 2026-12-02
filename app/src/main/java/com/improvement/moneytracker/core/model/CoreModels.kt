@@ -61,6 +61,21 @@ enum class BillFrequency(val label: String) {
 }
 
 @Serializable
+enum class PayCycleMode(val label: String) {
+    MONTHLY("Monthly"),
+    SEMI_MONTHLY("Semi-Monthly (15th/30th)")
+}
+
+@Serializable
+enum class RecurringFrequency(val label: String) {
+    DAILY("Daily"),
+    WEEKLY("Weekly"),
+    BI_WEEKLY("Bi-Weekly"),
+    SEMI_MONTHLY("Semi-Monthly (15th & End)"),
+    MONTHLY("Monthly")
+}
+
+@Serializable
 enum class DailySpendStatus(val label: String) {
     NO_SPEND("No Spend"),
     ON_TRACK("On Track"),
@@ -188,6 +203,7 @@ data class TransactionModel(
     val analysisSource: AnalysisSource = AnalysisSource.MANUAL,
     val billId: Long? = null,
     val goalId: Long? = null,
+    val recurringRuleId: Long? = null,
     val isPending: Boolean = false,
     val isFavorite: Boolean = false,
     val splits: List<TransactionSplitModel> = emptyList(),
@@ -252,15 +268,69 @@ data class GoalContributionModel(
 
 @Immutable
 @Serializable
+data class RecurringRuleModel(
+    val id: Long = 0L,
+    val ledgerId: String = DEFAULT_LEDGER_ID,
+    val title: String,
+    val type: TransactionType = TransactionType.EXPENSE,
+    val amountMinor: Long,
+    val walletId: Long,
+    val toWalletId: Long? = null,
+    val categoryId: Long? = null,
+    val frequency: RecurringFrequency = RecurringFrequency.MONTHLY,
+    val nextRunEpochDay: Long,
+    val endEpochDay: Long? = null,
+    val autoPost: Boolean = true,
+    val isActive: Boolean = true
+)
+
+@Immutable
+@Serializable
+data class NetWorthSnapshotModel(
+    val epochDay: Long,
+    val ledgerId: String = DEFAULT_LEDGER_ID,
+    val assetsMinor: Long,
+    val liabilitiesMinor: Long,
+    val netWorthMinor: Long
+)
+
+@Immutable
+@Serializable
+data class ReceiptLineItemDraft(
+    val name: String,
+    val quantity: Int = 1,
+    val amountMinor: Long,
+    val suggestedCategoryName: String = "",
+    val isChecked: Boolean = true
+)
+
+@Immutable
+@Serializable
+data class ReceiptAnalysisResult(
+    val merchant: String,
+    val dateIso: String? = null,
+    val totalAmountMinor: Long,
+    val currency: String = DEFAULT_CURRENCY_CODE,
+    val suggestedCategoryName: String = "",
+    val lineItems: List<ReceiptLineItemDraft> = emptyList(),
+    val confidenceNote: String = "",
+    val source: AnalysisSource = AnalysisSource.MANUAL,
+    val errorMessage: String? = null
+)
+
+@Immutable
+@Serializable
 data class BackupSettingsPayload(
     val themeMode: String = ThemeMode.LIGHT.name,
     val currencyCode: String = DEFAULT_CURRENCY_CODE,
     val budgetCycleStartDay: Int = 1,
+    val payCycleMode: String = PayCycleMode.MONTHLY.name,
     val hideAmountsPrivacyMode: Boolean = false,
     val activeLedgerId: String = DEFAULT_LEDGER_ID,
     val billRemindersEnabled: Boolean = true,
     val overspendAlertsEnabled: Boolean = true,
     val dailyLogNudgeEnabled: Boolean = false,
+    val biometricLockEnabled: Boolean = false,
     val aiProvider: String = AiProvider.HYBRID.name,
     val geminiModel: String = "gemini-2.5-flash",
     val deepseekModel: String = "deepseek-chat"
@@ -269,7 +339,7 @@ data class BackupSettingsPayload(
 @Immutable
 @Serializable
 data class BackupPayload(
-    val version: Int = 1,
+    val version: Int = 2,
     val exportedAtMillis: Long,
     val settings: BackupSettingsPayload = BackupSettingsPayload(),
     val wallets: List<WalletModel> = emptyList(),
@@ -279,5 +349,7 @@ data class BackupPayload(
     val budgets: List<BudgetModel> = emptyList(),
     val bills: List<BillModel> = emptyList(),
     val savingsGoals: List<SavingsGoalModel> = emptyList(),
-    val goalContributions: List<GoalContributionModel> = emptyList()
+    val goalContributions: List<GoalContributionModel> = emptyList(),
+    val recurringRules: List<RecurringRuleModel> = emptyList(),
+    val netWorthSnapshots: List<NetWorthSnapshotModel> = emptyList()
 )

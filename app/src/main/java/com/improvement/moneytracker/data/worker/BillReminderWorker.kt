@@ -49,7 +49,11 @@ class BillReminderWorker @AssistedInject constructor(
         }
 
         val today = CalendarUtils.todayEpochDay()
-        val cycleKey = CalendarUtils.currentCycleKey(settings.budgetCycleStartDay, today)
+        val cycleKey = CalendarUtils.currentCycleKey(
+            cycleStartDay = settings.budgetCycleStartDay,
+            todayEpochDay = today,
+            payCycleMode = settings.payCycleMode
+        )
         val bills = billDao.getAllActiveBillsOnce()
             .map { it.toModel() }
             .filter { it.ledgerId == settings.activeLedgerId }
@@ -59,7 +63,8 @@ class BillReminderWorker @AssistedInject constructor(
                 bill = bill,
                 currentCycleKey = cycleKey,
                 cycleStartDay = settings.budgetCycleStartDay,
-                todayEpochDay = today
+                todayEpochDay = today,
+                payCycleMode = settings.payCycleMode
             )
             status == BillStatus.DUE_SOON || status == BillStatus.OVERDUE
         }

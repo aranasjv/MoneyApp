@@ -12,6 +12,7 @@ import com.improvement.moneytracker.core.model.CategoryModel
 import com.improvement.moneytracker.core.model.DailySpendStatus
 import com.improvement.moneytracker.core.model.InsightsRange
 import com.improvement.moneytracker.core.model.InsightsSegment
+import com.improvement.moneytracker.core.model.NetWorthSnapshotModel
 import com.improvement.moneytracker.data.repository.BudgetBillRepository
 import com.improvement.moneytracker.data.repository.InsightsRepository
 import com.improvement.moneytracker.data.repository.SettingsRepository
@@ -28,6 +29,8 @@ import com.improvement.moneytracker.feature.insights.ui.InsightsEffect
 import com.improvement.moneytracker.feature.insights.ui.InsightsUiEvent
 import com.improvement.moneytracker.feature.insights.ui.InsightsUiState
 import com.improvement.moneytracker.feature.insights.ui.InsightsViewModel
+import io.mockk.coEvery
+import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.verify
@@ -38,6 +41,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
@@ -82,10 +86,22 @@ class InsightsViewModelTest {
         Dispatchers.resetMain()
     }
 
+    private val defaultCoach = FinanceCoachInsight(
+        headline = "Healthy 40% savings pace",
+        summary = "Spending is down 10% vs last cycle.",
+        highlights = listOf("Savings rate: 40%"),
+        suggestions = listOf(
+            FinanceSuggestionItem("Dining", "On Track", "Keep daily pace below ₱900.")
+        ),
+        source = AnalysisSource.LOCAL
+    )
+
     private fun stubHappyPath(
         trends: List<MonthlyTrendPoint> = sampleMultiCycleTrends(),
+        netWorthHistory: List<NetWorthSnapshotModel> = sampleNetWorthHistory(),
         thisMonthBreakdown: List<CategorySpendSummary> = sampleBreakdown(),
-        threeMonthBreakdown: List<CategorySpendSummary> = sampleBreakdown()
+        threeMonthBreakdown: List<CategorySpendSummary> = sampleBreakdown(),
+        aiCoach: FinanceCoachInsight = defaultCoach
     ) {
         val today = CalendarUtils.todayEpochDay()
         every { insightsRepository.observeCategoryBreakdown(InsightsRange.THIS_MONTH) } returns flowOf(thisMonthBreakdown)
@@ -117,17 +133,9 @@ class InsightsViewModelTest {
             )
         )
         every { insightsRepository.observeMonthlyTrends(any()) } returns flowOf(trends)
-        every { insightsRepository.observeLocalCoachInsight() } returns flowOf(
-            FinanceCoachInsight(
-                headline = "Healthy 40% savings pace",
-                summary = "Spending is down 10% vs last cycle.",
-                highlights = listOf("Savings rate: 40%"),
-                suggestions = listOf(
-                    FinanceSuggestionItem("Dining", "On Track", "Keep daily pace below ₱900.")
-                ),
-                source = AnalysisSource.LOCAL
-            )
-        )
+        every { insightsRepository.observeNetWorthHistory() } returns flowOf(netWorthHistory)
+        every { insightsRepository.observeLocalCoachInsight() } returns flowOf(defaultCoach)
+        coEvery { insightsRepository.generateAiCoachInsight() } returns aiCoach
         every { budgetBillRepository.observeBudgetProgressForCurrentCycle() } returns flowOf(
             listOf(
                 CategoryBudgetProgress(
@@ -193,12 +201,16 @@ class InsightsViewModelTest {
     }
 
     @Test
-    fun `trends guard produces fewer than 2 points when only one cycle has activity`() = runTest(testDispatcher) {
+    fun `trends guard produces fewer than 2 points when only one cycle and one snapshot exist`() = runTest(testDispatcher) {
+        val today = CalendarUtils.todayEpochDay()
         stubHappyPath(
             trends = listOf(
                 MonthlyTrendPoint("2026-10", "Oct", 0L, 0L, 1_000_000L),
                 MonthlyTrendPoint("2026-11", "Nov", 0L, 0L, 1_000_000L),
                 MonthlyTrendPoint("2026-12", "Dec", 2_000_000L, 500_000L, 1_000_000L)
+            ),
+            netWorthHistory = listOf(
+                NetWorthSnapshotModel(today, "personal", 1_000_000L, 0L, 1_000_000L)
             )
         )
         val vm = createViewModel()
@@ -208,6 +220,34 @@ class InsightsViewModelTest {
             val state = awaitItem() as InsightsUiState.Success
             assertTrue(state.trends.cashflowPoints.size < 2)
             assertTrue(state.trends.netWorthPoints.size < 2)
+            cancelAndIgnoreRemainingEvents()
+        }
+    }
+
+    @Test
+    fun `refreshCoach invokes generateAiCoachInsight and updates coach source`() = runTest(testDispatcher) {
+        val deepSeekInsight = FinanceCoachInsight(
+            headline = "DeepSeek AI Recommendation",
+            summary = "Trim dining by 10% this week.",
+            highlights = listOf("Savings rate: 40%"),
+            suggestions = listOf(
+                FinanceSuggestionItem("Dining", "Save ₱500", "Cook 2 extra dinners at home.")
+            ),
+            source = AnalysisSource.DEEPSEEK
+        )
+        stubHappyPath(aiCoach = deepSeekInsight)
+        val vm = createViewModel()
+        advanceUntilIdle()
+
+        vm.uiState.test {
+            assertEquals(InsightsUiState.Loading, awaitItem())
+            val state = awaitItem() as InsightsUiState.Success
+            assertEquals(AnalysisSource.DEEPSEEK, state.coachInsight.source)
+            assertEquals("DeepSeek AI Recommendation", state.coachInsight.headline)
+
+            vm.onEvent(InsightsUiEvent.RefreshCoach)
+            advanceUntilIdle()
+            coVerify(atLeast = 2) { insightsRepository.generateAiCoachInsight() }
             cancelAndIgnoreRemainingEvents()
         }
     }
@@ -320,4 +360,13 @@ class InsightsViewModelTest {
         MonthlyTrendPoint("2026-11", "Nov", 3_000_000L, 2_000_000L, 5_000_000L),
         MonthlyTrendPoint("2026-12", "Dec", 3_000_000L, 1_800_000L, 6_200_000L)
     )
+
+    private fun sampleNetWorthHistory(): List<NetWorthSnapshotModel> {
+        val today = CalendarUtils.todayEpochDay()
+        return listOf(
+            NetWorthSnapshotModel(today - 60, "personal", 4_200_000L, 200_000L, 4_000_000L),
+            NetWorthSnapshotModel(today - 30, "personal", 5_100_000L, 100_000L, 5_000_000L),
+            NetWorthSnapshotModel(today, "personal", 6_200_000L, 0L, 6_200_000L)
+        )
+    }
 }

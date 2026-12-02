@@ -28,12 +28,12 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ReceiptLong
 import androidx.compose.material.icons.rounded.AccountBalanceWallet
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.ErrorOutline
-import androidx.compose.material.icons.rounded.ReceiptLong
 import androidx.compose.material.icons.rounded.Savings
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material3.CircularProgressIndicator
@@ -450,6 +450,7 @@ private fun PlanSuccessContent(
                     MonthlyBudgetOverviewCard(
                         spentMinor = state.totalMonthlySpentMinor,
                         limitMinor = state.totalMonthlyBudgetLimitMinor,
+                        rolloverDeltaMinor = state.overallBudget?.rolloverDeltaMinor ?: 0L,
                         dailyAllowanceMinor = state.safeToSpend.dailyAllowanceMinor,
                         currencyCode = state.currencyCode,
                         hideAmounts = state.hideAmounts,
@@ -479,6 +480,7 @@ private fun PlanSuccessContent(
                 } else {
                     item(key = "category_caps_group") {
                         val fallbackAccent = MaterialTheme.colorScheme.primary
+                        val finance = MaterialTheme.financeColors
                         GroupedCardContainer {
                             state.categoryBudgets.forEachIndexed { index, item ->
                                 if (index > 0) {
@@ -487,16 +489,42 @@ private fun PlanSuccessContent(
                                 val accent = item.category?.colorHex?.let {
                                     parseHexColorOrDefault(it, fallbackAccent)
                                 } ?: fallbackAccent
-                                Box(modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
+                                Column(
+                                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+                                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
                                     CategoryProgressBar(
                                         label = item.title,
                                         spentMinor = item.spentMinor,
-                                        limitMinor = item.budget.limitMinor,
+                                        limitMinor = item.effectiveLimitMinor,
                                         accentColor = accent,
                                         currencyCode = state.currencyCode,
                                         masked = state.hideAmounts,
                                         warningThresholdPct = item.budget.alertThresholdPct
                                     )
+                                    if (item.rolloverDeltaMinor != 0L) {
+                                        val deltaText = CurrencyFormatter.formatMoney(
+                                            amountMinor = item.rolloverDeltaMinor,
+                                            currencyCode = state.currencyCode,
+                                            showSign = true,
+                                            masked = state.hideAmounts
+                                        )
+                                        val effectiveText = CurrencyFormatter.formatMoney(
+                                            amountMinor = item.effectiveLimitMinor,
+                                            currencyCode = state.currencyCode,
+                                            masked = state.hideAmounts
+                                        )
+                                        Text(
+                                            text = "Rollover $deltaText (Effective $effectiveText)",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = if (item.rolloverDeltaMinor > 0L) {
+                                                finance.incomeGreen
+                                            } else {
+                                                finance.expenseRed
+                                            }
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -530,7 +558,7 @@ private fun PlanSuccessContent(
                 if (state.bills.isEmpty()) {
                     item(key = "bills_empty") {
                         EmptyStatePanel(
-                            icon = Icons.Rounded.ReceiptLong,
+                            icon = Icons.AutoMirrored.Rounded.ReceiptLong,
                             title = "No recurring bills yet",
                             subtitle = "Track rent, utilities, internet, and subscriptions so Safe-to-Spend reserves them automatically.",
                             actionLabel = "Add Bill",
@@ -650,12 +678,14 @@ private fun PlanSuccessContent(
             initialMode = planEditorMode,
             currencyCode = state.currencyCode,
             defaultMonthlyIncomeMinor = state.monthlyIncomeMinor,
+            defaultRolloverEnabled = state.overallBudget?.budget?.rolloverEnabled
+                ?: state.categoryBudgets.any { it.budget.rolloverEnabled },
             expenseCategories = state.expenseCategories,
             wallets = state.allWallets,
             initialBill = editingBill,
             initialGoal = editingGoal,
-            onApplyAutoBudget = { income, allocations ->
-                onEvent(PlanUiEvent.ApplyAutoBudget(income, allocations))
+            onApplyAutoBudget = { income, allocations, rolloverEnabled ->
+                onEvent(PlanUiEvent.ApplyAutoBudget(income, allocations, rolloverEnabled))
             },
             onSaveBill = { bill -> onEvent(PlanUiEvent.SaveBill(bill)) },
             onDeleteBill = if (editingBill != null) {
@@ -933,6 +963,7 @@ private fun CreditCardWalletCard(
 private fun MonthlyBudgetOverviewCard(
     spentMinor: Long,
     limitMinor: Long,
+    rolloverDeltaMinor: Long,
     dailyAllowanceMinor: Long,
     currencyCode: String,
     hideAmounts: Boolean,
@@ -991,6 +1022,25 @@ private fun MonthlyBudgetOverviewCard(
                         color = if (isOver) finance.expenseRed else MaterialTheme.colorScheme.onSurface,
                         masked = hideAmounts
                     )
+                    if (rolloverDeltaMinor != 0L) {
+                        Text(
+                            text = "${
+                                CurrencyFormatter.formatMoney(
+                                    amountMinor = rolloverDeltaMinor,
+                                    currencyCode = currencyCode,
+                                    showSign = true,
+                                    masked = hideAmounts
+                                )
+                            } rollover",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = if (rolloverDeltaMinor > 0L) {
+                                finance.incomeGreen
+                            } else {
+                                finance.expenseRed
+                            }
+                        )
+                    }
                 }
 
                 Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {

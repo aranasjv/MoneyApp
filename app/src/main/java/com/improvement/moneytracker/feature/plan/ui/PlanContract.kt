@@ -75,7 +75,8 @@ sealed interface PlanUiEvent {
     data class DeleteWallet(val walletId: Long) : PlanUiEvent
     data class ApplyAutoBudget(
         val monthlyNetIncomeMinor: Long,
-        val allocations: List<AutoBudgetAllocationItem>
+        val allocations: List<AutoBudgetAllocationItem>,
+        val rolloverEnabled: Boolean = false
     ) : PlanUiEvent
     data class SaveBudget(val budget: BudgetModel) : PlanUiEvent
     data class DeleteBudget(val budgetId: Long) : PlanUiEvent

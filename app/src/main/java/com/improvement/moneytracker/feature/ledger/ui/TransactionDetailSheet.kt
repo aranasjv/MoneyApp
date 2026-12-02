@@ -54,6 +54,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.improvement.moneytracker.core.designsystem.LocalReceiptPhoto
 import com.improvement.moneytracker.core.model.CategoryModel
 import com.improvement.moneytracker.core.model.TransactionModel
 import com.improvement.moneytracker.core.model.TransactionType
@@ -216,6 +217,19 @@ fun TransactionDetailSheet(
             if (tx.notes.isNotBlank()) {
                 GroupedCardDivider()
                 DetailMetaRow(label = "Note", value = tx.notes)
+            }
+        }
+
+        if (!tx.receiptPhotoPath.isNullOrBlank()) {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                SectionMicroHeader(title = "Receipt Photo")
+                LocalReceiptPhoto(
+                    photoPath = tx.receiptPhotoPath,
+                    contentDescription = "Receipt photo for ${item.title}",
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(180.dp)
+                )
             }
         }
 

@@ -55,6 +55,9 @@ interface WalletDao {
     @Query("SELECT COUNT(*) FROM wallets")
     suspend fun countWallets(): Int
 
+    @Query("SELECT COUNT(*) FROM wallets WHERE ledgerId = :ledgerId")
+    suspend fun countWalletsForLedger(ledgerId: String): Int
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertWallet(wallet: WalletEntity): Long
 
@@ -88,6 +91,9 @@ interface CategoryDao {
     @Query("SELECT COUNT(*) FROM categories")
     suspend fun countCategories(): Int
 
+    @Query("SELECT COUNT(*) FROM categories WHERE ledgerId = :ledgerId")
+    suspend fun countCategoriesForLedger(ledgerId: String): Int
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertCategory(category: CategoryEntity): Long
 
@@ -107,8 +113,12 @@ interface CategoryDao {
 @Dao
 interface TransactionDao {
     @Transaction
-    @Query("SELECT * FROM transactions WHERE ledgerId = :ledgerId ORDER BY epochDay DESC, timestampMillis DESC, id DESC")
+    @Query("SELECT * FROM transactions WHERE ledgerId = :ledgerId AND isPending = 0 ORDER BY epochDay DESC, timestampMillis DESC, id DESC")
     fun observeTransactionsByLedger(ledgerId: String): Flow<List<TransactionWithDetailsRelation>>
+
+    @Transaction
+    @Query("SELECT * FROM transactions WHERE ledgerId = :ledgerId AND isPending = 1 ORDER BY epochDay ASC, id ASC")
+    fun observePendingTransactionsByLedger(ledgerId: String): Flow<List<TransactionWithDetailsRelation>>
 
     @Transaction
     @Query("SELECT * FROM transactions WHERE ledgerId = :ledgerId AND isFavorite = 1 ORDER BY timestampMillis DESC, id DESC")
@@ -121,6 +131,9 @@ interface TransactionDao {
     @Transaction
     @Query("SELECT * FROM transactions WHERE id = :id")
     suspend fun getTransactionById(id: Long): TransactionWithDetailsRelation?
+
+    @Query("SELECT COUNT(*) FROM transactions WHERE receiptPhotoPath = :photoPath")
+    suspend fun countByReceiptPhotoPath(photoPath: String): Int
 
     @Query("SELECT COUNT(*) FROM transactions")
     suspend fun countTransactions(): Int
@@ -160,6 +173,9 @@ interface TransactionDao {
         return txId
     }
 
+    @Query("UPDATE transactions SET isPending = 0 WHERE id = :transactionId")
+    suspend fun approvePendingTransaction(transactionId: Long)
+
     @Query("UPDATE transactions SET isFavorite = :isFavorite WHERE id = :transactionId")
     suspend fun setFavorite(transactionId: Long, isFavorite: Boolean)
 
@@ -198,6 +214,9 @@ interface BudgetDao {
 
     @Query("SELECT * FROM budgets WHERE ledgerId = :ledgerId AND cycleKey = :cycleKey ORDER BY categoryId ASC")
     fun observeBudgetsForCycle(ledgerId: String, cycleKey: String): Flow<List<BudgetEntity>>
+
+    @Query("SELECT * FROM budgets WHERE ledgerId = :ledgerId AND cycleKey = :cycleKey")
+    suspend fun getBudgetsForCycleOnce(ledgerId: String, cycleKey: String): List<BudgetEntity>
 
     @Query("SELECT * FROM budgets ORDER BY ledgerId ASC, cycleKey DESC, id ASC")
     suspend fun getAllBudgetsOnce(): List<BudgetEntity>
@@ -277,4 +296,58 @@ interface SavingsGoalDao {
 
     @Query("DELETE FROM savings_goals")
     suspend fun clearAllGoals()
+}
+
+@Dao
+interface RecurringRuleDao {
+    @Query("SELECT * FROM recurring_rules WHERE ledgerId = :ledgerId ORDER BY isActive DESC, nextRunEpochDay ASC, id ASC")
+    fun observeRulesByLedger(ledgerId: String): Flow<List<RecurringRuleEntity>>
+
+    @Query("SELECT * FROM recurring_rules WHERE isActive = 1 AND nextRunEpochDay <= :epochDay ORDER BY nextRunEpochDay ASC, id ASC")
+    suspend fun getActiveRulesDueOnOrBefore(epochDay: Long): List<RecurringRuleEntity>
+
+    @Query("SELECT * FROM recurring_rules ORDER BY ledgerId ASC, id ASC")
+    suspend fun getAllRulesOnce(): List<RecurringRuleEntity>
+
+    @Query("SELECT * FROM recurring_rules WHERE id = :ruleId")
+    suspend fun getRuleById(ruleId: Long): RecurringRuleEntity?
+
+    @Query("SELECT COUNT(*) FROM recurring_rules")
+    suspend fun countRules(): Int
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertRule(rule: RecurringRuleEntity): Long
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertAll(rules: List<RecurringRuleEntity>)
+
+    @Query("UPDATE recurring_rules SET isActive = :isActive WHERE id = :ruleId")
+    suspend fun setActive(ruleId: Long, isActive: Boolean)
+
+    @Query("DELETE FROM recurring_rules WHERE id = :ruleId")
+    suspend fun deleteRule(ruleId: Long)
+
+    @Query("DELETE FROM recurring_rules")
+    suspend fun clearAllRules()
+}
+
+@Dao
+interface NetWorthSnapshotDao {
+    @Query("SELECT * FROM net_worth_snapshots WHERE ledgerId = :ledgerId ORDER BY epochDay ASC")
+    fun observeSnapshotsByLedger(ledgerId: String): Flow<List<NetWorthSnapshotEntity>>
+
+    @Query("SELECT * FROM net_worth_snapshots ORDER BY ledgerId ASC, epochDay ASC")
+    suspend fun getAllSnapshotsOnce(): List<NetWorthSnapshotEntity>
+
+    @Query("SELECT COUNT(*) FROM net_worth_snapshots WHERE ledgerId = :ledgerId")
+    suspend fun countSnapshotsForLedger(ledgerId: String): Int
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertSnapshot(snapshot: NetWorthSnapshotEntity)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertAll(snapshots: List<NetWorthSnapshotEntity>)
+
+    @Query("DELETE FROM net_worth_snapshots")
+    suspend fun clearAllSnapshots()
 }

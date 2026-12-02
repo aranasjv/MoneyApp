@@ -8,6 +8,8 @@ import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.security.KeyStore
+import java.security.MessageDigest
+import java.security.SecureRandom
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
@@ -16,9 +18,9 @@ import javax.inject.Inject
 import javax.inject.Singleton
 
 /**
- * Hardware-backed Android Keystore (AES-256-GCM) store for optional BYOK AI API keys.
- * Persists ciphertext in a dedicated SharedPreferences file (`moneytracker_secure_keys`)
- * excluded from Android Auto Backup and device-to-device transfers.
+ * Hardware-backed Android Keystore (AES-256-GCM) store for optional BYOK AI API keys
+ * and salted SHA-256 storage for the optional 4-digit App Lock PIN.
+ * Persists in `moneytracker_secure_keys`, excluded from Auto Backup & device transfers.
  */
 @Singleton
 class EncryptedApiKeyStore @Inject constructor(
@@ -52,6 +54,41 @@ class EncryptedApiKeyStore @Inject constructor(
 
     suspend fun clearApiKey(providerKey: String) = withContext(Dispatchers.IO) {
         prefs.edit().remove(providerKey).apply()
+    }
+
+    suspend fun hasPin(): Boolean = withContext(Dispatchers.IO) {
+        !prefs.getString(KEY_APP_PIN_HASH, null).isNullOrBlank()
+    }
+
+    suspend fun savePin(pin: String) = withContext(Dispatchers.IO) {
+        val clean = pin.trim()
+        require(clean.length == 4 && clean.all { it.isDigit() }) {
+            "PIN must be exactly 4 digits."
+        }
+        val salt = ByteArray(PIN_SALT_BYTES).also { SecureRandom().nextBytes(it) }
+        val digest = sha256(salt, clean)
+        val encoded = "${Base64.encodeToString(salt, Base64.NO_WRAP)}:${Base64.encodeToString(digest, Base64.NO_WRAP)}"
+        prefs.edit().putString(KEY_APP_PIN_HASH, encoded).apply()
+    }
+
+    suspend fun verifyPin(pin: String): Boolean = withContext(Dispatchers.IO) {
+        val stored = prefs.getString(KEY_APP_PIN_HASH, null) ?: return@withContext false
+        val parts = stored.split(':')
+        if (parts.size != 2) return@withContext false
+        val salt = runCatching { Base64.decode(parts[0], Base64.NO_WRAP) }.getOrNull() ?: return@withContext false
+        val expectedHash = runCatching { Base64.decode(parts[1], Base64.NO_WRAP) }.getOrNull() ?: return@withContext false
+        val actualHash = sha256(salt, pin.trim())
+        MessageDigest.isEqual(expectedHash, actualHash)
+    }
+
+    suspend fun clearPin() = withContext(Dispatchers.IO) {
+        prefs.edit().remove(KEY_APP_PIN_HASH).apply()
+    }
+
+    private fun sha256(salt: ByteArray, rawPin: String): ByteArray {
+        val digest = MessageDigest.getInstance("SHA-256")
+        digest.update(salt)
+        return digest.digest(rawPin.toByteArray(Charsets.UTF_8))
     }
 
     private fun getOrCreateSecretKey(): SecretKey {
@@ -101,6 +138,8 @@ class EncryptedApiKeyStore @Inject constructor(
         const val PREFS_FILE_NAME = "moneytracker_secure_keys"
         const val KEY_GEMINI_API = "gemini_api_key"
         const val KEY_DEEPSEEK_API = "deepseek_api_key"
+        private const val KEY_APP_PIN_HASH = "app_lock_pin_sha256"
+        private const val PIN_SALT_BYTES = 16
 
         private const val ANDROID_KEYSTORE = "AndroidKeyStore"
         private const val KEY_ALIAS = "moneytracker_api_key_aes_v1"

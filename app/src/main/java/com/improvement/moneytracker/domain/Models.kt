@@ -81,7 +81,9 @@ data class CategoryBudgetProgress(
     val remainingMinor: Long,
     val progressRatio: Float,
     val isNearLimit: Boolean,
-    val isOverBudget: Boolean
+    val isOverBudget: Boolean,
+    val effectiveLimitMinor: Long = budget.limitMinor,
+    val rolloverDeltaMinor: Long = 0L
 )
 
 @Immutable

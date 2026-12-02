@@ -11,6 +11,7 @@ import com.improvement.moneytracker.core.model.BudgetGroup
 import com.improvement.moneytracker.core.model.CategoryType
 import com.improvement.moneytracker.core.model.DEFAULT_CURRENCY_CODE
 import com.improvement.moneytracker.core.model.DEFAULT_LEDGER_ID
+import com.improvement.moneytracker.core.model.RecurringFrequency
 import com.improvement.moneytracker.core.model.TransactionType
 import com.improvement.moneytracker.core.model.WalletType
 
@@ -66,7 +67,8 @@ data class CategoryEntity(
         Index("toWalletId"),
         Index("categoryId"),
         Index("type"),
-        Index("isFavorite")
+        Index("isFavorite"),
+        Index("recurringRuleId")
     ]
 )
 data class TransactionEntity(
@@ -88,6 +90,8 @@ data class TransactionEntity(
     val analysisSource: String = AnalysisSource.MANUAL.name,
     val billId: Long? = null,
     val goalId: Long? = null,
+    @ColumnInfo(defaultValue = "NULL")
+    val recurringRuleId: Long? = null,
     val isPending: Boolean = false,
     val isFavorite: Boolean = false
 )
@@ -239,4 +243,40 @@ data class GoalContributionEntity(
     val amountMinor: Long,
     val epochDay: Long,
     val note: String = ""
+)
+
+@Entity(
+    tableName = "recurring_rules",
+    indices = [Index("ledgerId"), Index("nextRunEpochDay"), Index("isActive")]
+)
+data class RecurringRuleEntity(
+    @PrimaryKey(autoGenerate = true)
+    val id: Long = 0L,
+    @ColumnInfo(defaultValue = "'personal'")
+    val ledgerId: String = DEFAULT_LEDGER_ID,
+    val title: String,
+    val type: String = TransactionType.EXPENSE.name,
+    val amountMinor: Long,
+    val walletId: Long,
+    val toWalletId: Long? = null,
+    val categoryId: Long? = null,
+    val frequency: String = RecurringFrequency.MONTHLY.name,
+    val nextRunEpochDay: Long,
+    val endEpochDay: Long? = null,
+    val autoPost: Boolean = true,
+    val isActive: Boolean = true
+)
+
+@Entity(
+    tableName = "net_worth_snapshots",
+    primaryKeys = ["epochDay", "ledgerId"],
+    indices = [Index("ledgerId")]
+)
+data class NetWorthSnapshotEntity(
+    val epochDay: Long,
+    @ColumnInfo(defaultValue = "'personal'")
+    val ledgerId: String = DEFAULT_LEDGER_ID,
+    val assetsMinor: Long,
+    val liabilitiesMinor: Long,
+    val netWorthMinor: Long
 )

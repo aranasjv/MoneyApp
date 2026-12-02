@@ -2,6 +2,7 @@ package com.improvement.moneytracker.feature.ledger.ui
 
 import androidx.annotation.VisibleForTesting
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -14,6 +15,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
@@ -21,6 +23,7 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.rounded.ReceiptLong
 import androidx.compose.material.icons.rounded.ChevronLeft
 import androidx.compose.material.icons.rounded.ChevronRight
@@ -28,12 +31,15 @@ import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.LocalOffer
 import androidx.compose.material.icons.rounded.PhotoCamera
+import androidx.compose.material.icons.rounded.Repeat
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -64,6 +70,7 @@ import com.improvement.moneytracker.ui.theme.financeColors
 fun LedgerRoute(
     onOpenQuickAdd: (QuickAddPrefill) -> Unit,
     onShowMessage: (message: String, undoTransactionId: Long?) -> Unit = { _, _ -> },
+    onOpenRecurringRules: () -> Unit = {},
     contentPadding: PaddingValues = PaddingValues(0.dp),
     modifier: Modifier = Modifier,
     viewModel: LedgerViewModel = hiltViewModel()
@@ -76,6 +83,7 @@ fun LedgerRoute(
                 is LedgerEffect.ShowMessage -> onShowMessage(effect.message, effect.undoTransactionId)
                 is LedgerEffect.OpenEdit -> onOpenQuickAdd(effect.transaction.toQuickAddPrefill())
                 LedgerEffect.OpenAdd -> onOpenQuickAdd(QuickAddPrefill(type = TransactionType.EXPENSE))
+                LedgerEffect.OpenRecurringRules -> onOpenRecurringRules()
             }
         }
     }
@@ -278,6 +286,14 @@ private fun LedgerSuccessContent(
                     cashflow = state.monthlyCashflow,
                     currencyCode = state.currencyCode,
                     masked = state.privacyMasked
+                )
+            }
+
+            item(key = "recurring_rules_strip") {
+                RecurringRulesSummaryStrip(
+                    rulesCount = state.recurringRulesCount,
+                    pendingCount = state.pendingRecurringCount,
+                    onClick = { onEvent(LedgerUiEvent.OpenRecurringRules) }
                 )
             }
 
@@ -491,5 +507,59 @@ private fun CashflowMetricColumn(
             explicitSign = explicitSign,
             masked = masked
         )
+    }
+}
+
+@Composable
+private fun RecurringRulesSummaryStrip(
+    rulesCount: Int,
+    pendingCount: Int,
+    onClick: () -> Unit
+) {
+    val finance = MaterialTheme.financeColors
+    val hasPending = pendingCount > 0
+    val accent = if (hasPending) finance.warningAmber else MaterialTheme.colorScheme.primary
+    val label = "$rulesCount recurring rules ($pendingCount pending)"
+
+    Surface(
+        onClick = onClick,
+        modifier = Modifier
+            .fillMaxWidth()
+            .minimumInteractiveComponentSize(),
+        shape = RoundedCornerShape(MoneyTokens.TonalCornerRadius),
+        color = if (hasPending) accent.copy(alpha = 0.12f) else MaterialTheme.colorScheme.surfaceContainerLow,
+        border = BorderStroke(
+            width = 1.dp,
+            color = if (hasPending) accent.copy(alpha = 0.28f) else finance.cardBorder
+        )
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.Repeat,
+                contentDescription = null,
+                tint = accent,
+                modifier = Modifier.size(18.dp)
+            )
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f)
+            )
+            Icon(
+                imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                contentDescription = "Manage recurring rules",
+                tint = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
     }
 }

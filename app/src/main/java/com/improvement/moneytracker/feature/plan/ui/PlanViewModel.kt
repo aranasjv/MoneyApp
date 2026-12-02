@@ -31,6 +31,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.stateIn
@@ -173,6 +174,14 @@ class PlanViewModel @Inject constructor(
                         monthlyNetIncomeMinor = event.monthlyNetIncomeMinor,
                         allocations = event.allocations
                     )
+                    val currentBudgets = budgetBillRepository.observeBudgetsForCurrentCycle().first()
+                    currentBudgets
+                        .filter { it.rolloverEnabled != event.rolloverEnabled }
+                        .forEach { budget ->
+                            budgetBillRepository.upsertBudget(
+                                budget.copy(rolloverEnabled = event.rolloverEnabled)
+                            )
+                        }
                 }.onSuccess {
                     _effects.tryEmit(PlanEffect.ShowSnackbar("50/30/20 budget applied"))
                 }.onFailure {
@@ -297,8 +306,8 @@ class PlanViewModel @Inject constructor(
             .filter { it.budget.categoryId != null }
             .sortedByDescending { it.progressRatio }
 
-        val totalLimit = overallBudget?.budget?.limitMinor
-            ?: categoryBudgets.sumOf { it.budget.limitMinor }
+        val totalLimit = overallBudget?.effectiveLimitMinor
+            ?: categoryBudgets.sumOf { it.effectiveLimitMinor }
         val totalSpent = overallBudget?.spentMinor
             ?: walletsBundle.cashflow.expenseMinor
 

@@ -80,11 +80,16 @@ fun BudgetBillGoalEditorSheet(
     initialMode: PlanEditorMode,
     currencyCode: String = DEFAULT_CURRENCY_CODE,
     defaultMonthlyIncomeMinor: Long = 0L,
+    defaultRolloverEnabled: Boolean = false,
     expenseCategories: List<CategoryModel> = emptyList(),
     wallets: List<WalletWithBalance> = emptyList(),
     initialBill: BillModel? = null,
     initialGoal: SavingsGoalModel? = null,
-    onApplyAutoBudget: (monthlyNetIncomeMinor: Long, allocations: List<AutoBudgetAllocationItem>) -> Unit,
+    onApplyAutoBudget: (
+        monthlyNetIncomeMinor: Long,
+        allocations: List<AutoBudgetAllocationItem>,
+        rolloverEnabled: Boolean
+    ) -> Unit,
     onSaveBill: (BillModel) -> Unit,
     onDeleteBill: ((Long) -> Unit)? = null,
     onSaveGoal: (SavingsGoalModel) -> Unit,
@@ -108,6 +113,9 @@ fun BudgetBillGoalEditorSheet(
         }
     }
     var netIncomeText by rememberSaveable { mutableStateOf(defaultIncomeText) }
+    var rolloverEnabled by rememberSaveable(defaultRolloverEnabled) {
+        mutableStateOf(defaultRolloverEnabled)
+    }
     val incomeMinor = remember(netIncomeText) { parsePositiveMinorOrNull(netIncomeText) ?: 0L }
     val allocations = remember(incomeMinor, expenseCategories) {
         BudgetAutoAllocator.allocate(
@@ -215,7 +223,7 @@ fun BudgetBillGoalEditorSheet(
                 PlanEditorMode.BUDGET_50_30_20 -> {
                     MoneyPrimaryButton(
                         onClick = {
-                            onApplyAutoBudget(incomeMinor, allocations)
+                            onApplyAutoBudget(incomeMinor, allocations, rolloverEnabled)
                             onDismiss()
                         },
                         enabled = incomeMinor > 0L && allocations.isNotEmpty(),
@@ -341,6 +349,39 @@ fun BudgetBillGoalEditorSheet(
                     AllocationGroupTile("Needs 50%", needsMinor, currencyCode, Modifier.weight(1f))
                     AllocationGroupTile("Wants 30%", wantsMinor, currencyCode, Modifier.weight(1f))
                     AllocationGroupTile("Savings 20%", savingsMinor, currencyCode, Modifier.weight(1f))
+                }
+
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = MoneyTokens.MinTouchTarget)
+                        .clickable { rolloverEnabled = !rolloverEnabled }
+                        .padding(vertical = 4.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .padding(end = 12.dp),
+                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        Text(
+                            text = "Rollover unused balance",
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Text(
+                            text = "Carry unspent or overspent delta into the next cycle",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Switch(
+                        checked = rolloverEnabled,
+                        onCheckedChange = { rolloverEnabled = it }
+                    )
                 }
 
                 SectionMicroHeader(

@@ -5,6 +5,8 @@ import androidx.hilt.work.HiltWorkerFactory
 import androidx.work.Configuration
 import com.improvement.moneytracker.data.local.DatabaseInitializer
 import com.improvement.moneytracker.data.worker.BillReminderWorker
+import com.improvement.moneytracker.data.worker.RecurringRuleWorker
+import com.improvement.moneytracker.domain.usecase.ApplyRecurringRulesUseCase
 import dagger.hilt.android.HiltAndroidApp
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -21,6 +23,9 @@ class MoneyTrackerApplication : Application(), Configuration.Provider {
     @Inject
     lateinit var databaseInitializer: DatabaseInitializer
 
+    @Inject
+    lateinit var applyRecurringRulesUseCase: ApplyRecurringRulesUseCase
+
     private val applicationScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     override val workManagerConfiguration: Configuration
@@ -32,7 +37,9 @@ class MoneyTrackerApplication : Application(), Configuration.Provider {
         super.onCreate()
         applicationScope.launch {
             databaseInitializer.ensureInitialized()
+            applyRecurringRulesUseCase()
         }
         BillReminderWorker.schedule(this)
+        RecurringRuleWorker.schedule(this)
     }
 }

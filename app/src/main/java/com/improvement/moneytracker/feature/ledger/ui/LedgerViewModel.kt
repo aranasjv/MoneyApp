@@ -4,9 +4,11 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.improvement.moneytracker.core.datastore.MoneySettingsSnapshot
 import com.improvement.moneytracker.core.model.CategoryModel
+import com.improvement.moneytracker.core.model.RecurringRuleModel
 import com.improvement.moneytracker.core.model.TagModel
 import com.improvement.moneytracker.core.model.TransactionModel
 import com.improvement.moneytracker.core.model.TransactionType
+import com.improvement.moneytracker.data.repository.RecurringRuleRepository
 import com.improvement.moneytracker.data.repository.SettingsRepository
 import com.improvement.moneytracker.data.repository.TransactionRepository
 import com.improvement.moneytracker.data.repository.WalletRepository
@@ -35,7 +37,8 @@ import javax.inject.Inject
 class LedgerViewModel @Inject constructor(
     private val transactionRepository: TransactionRepository,
     private val walletRepository: WalletRepository,
-    private val settingsRepository: SettingsRepository
+    private val settingsRepository: SettingsRepository,
+    private val recurringRuleRepository: RecurringRuleRepository
 ) : ViewModel() {
 
     private data class FilterState(
@@ -55,7 +58,9 @@ class LedgerViewModel @Inject constructor(
         val wallets: List<WalletWithBalance>,
         val categories: List<CategoryModel>,
         val tags: List<TagModel>,
-        val settings: MoneySettingsSnapshot
+        val settings: MoneySettingsSnapshot,
+        val recurringRules: List<RecurringRuleModel>,
+        val pendingRecurringCount: Int
     )
 
     private val filterState = MutableStateFlow(FilterState())
@@ -64,6 +69,13 @@ class LedgerViewModel @Inject constructor(
 
     private val _effects = MutableSharedFlow<LedgerEffect>(extraBufferCapacity = 8)
     val effects: SharedFlow<LedgerEffect> = _effects.asSharedFlow()
+
+    private val recurringSummaryFlow = combine(
+        recurringRuleRepository.observeRecurringRules(),
+        recurringRuleRepository.observePendingRecurringTransactions()
+    ) { rules, pending ->
+        rules to pending.size
+    }
 
     private val repoFlow = combine(
         transactionRepository.observeTransactions(),
@@ -77,7 +89,14 @@ class LedgerViewModel @Inject constructor(
             wallets = wallets,
             categories = categories,
             tags = tags,
-            settings = settings
+            settings = settings,
+            recurringRules = emptyList(),
+            pendingRecurringCount = 0
+        )
+    }.combine(recurringSummaryFlow) { repo, (rules, pendingCount) ->
+        repo.copy(
+            recurringRules = rules,
+            pendingRecurringCount = pendingCount
         )
     }
 
@@ -185,6 +204,7 @@ class LedgerViewModel @Inject constructor(
             is LedgerUiEvent.DeleteTransaction -> deleteTransaction(event.transaction)
             is LedgerUiEvent.UndoDelete -> undoDelete(event.transactionId)
             LedgerUiEvent.OpenAddTransaction -> _effects.tryEmit(LedgerEffect.OpenAdd)
+            LedgerUiEvent.OpenRecurringRules -> _effects.tryEmit(LedgerEffect.OpenRecurringRules)
             LedgerUiEvent.Retry -> retryTrigger.update { it + 1 }
         }
     }
@@ -313,6 +333,8 @@ class LedgerViewModel @Inject constructor(
             monthlyCashflow = monthCashflow,
             dayGroups = dayGroups,
             totalMatchingCount = mappedItems.size,
+            recurringRulesCount = repo.recurringRules.size,
+            pendingRecurringCount = repo.pendingRecurringCount,
             inspectingTransaction = inspectingItem
         )
     }
